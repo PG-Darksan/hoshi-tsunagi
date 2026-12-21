@@ -1802,31 +1802,44 @@ export class AstroweaverGame {
     let name = '';
     let sub = '';
     let progressText = '';
+    let objectiveText = '';
     let timeVal = this.timeLeft;
+    const remainingEdges = Math.max(0, this.edges.length - completedEdges);
 
     if (this.phase === 'quiz') {
       name = t('hudQuizTitle');
       sub = t('hudQuizSub');
       progressText = t('hudQuizAction');
+      objectiveText = t('objQuiz');
       timeVal = this.quiz?.timeLeft ?? 0;
     } else if (this.phase === 'planet_quiz') {
       name = t('hudQuizTitle');
       sub = 'PLANET QUIZ';
       progressText = t('hudQuizAction');
+      objectiveText = t('objPlanetQuiz');
       timeVal = this.planetQuiz?.timeLeft ?? 0;
     } else if (this.mode === 'solar_system') {
       const nextP = this.solarPlanets[this.solarNextIdx];
       name = nextP ? getPlanetName(nextP) : t('cosmosPlanetCardTitle');
       sub = 'SOLAR SYSTEM';
       progressText = t('hudPlanets', { done: this.solarNextIdx, total: this.solarPlanets.length });
+      objectiveText = nextP ? t('objSolar', { name: `${nextP.order}. ${getPlanetName(nextP)}` }) : '';
     } else if (this.mode === 'deep_sky' && this.deepSkyTarget) {
       name = getDeepSkyName(this.deepSkyTarget);
       sub = `${this.deepSkyTarget.messier} · ${this.deepSkyTarget.distance}`;
       progressText = t('hudNodes', { done: completedEdges, total: this.edges.length });
+      objectiveText =
+        this.anchorIndex === null
+          ? t('objConstStart')
+          : t('objDeepSky', { rem: remainingEdges });
     } else if (this.constellation) {
       name = getConstellationName(this.constellation);
       sub = this.isSkyInverted ? `${this.constellation.nameEn} · SOUTH` : this.constellation.nameEn;
       progressText = t('hudEdges', { done: completedEdges, total: this.edges.length });
+      objectiveText =
+        this.anchorIndex === null
+          ? t('objConstStart')
+          : t('objConstLink', { rem: remainingEdges });
     }
 
     this.callbacks.onHudUpdate({
@@ -1835,6 +1848,7 @@ export class AstroweaverGame {
       constellationName: name,
       constellationEn: sub,
       progressText,
+      objectiveText,
       score: this.score,
       combo: this.combo,
       hp: this.player.hp,
@@ -1898,6 +1912,10 @@ export class AstroweaverGame {
       ctx.restore();
     }
 
+    if (this.phase === 'playing') {
+      this._drawOnboardingGuides(ctx);
+    }
+
     if (this.phase !== 'attract') {
       this._drawPlayer(ctx);
     }
@@ -1908,6 +1926,98 @@ export class AstroweaverGame {
       this._drawJoystick(ctx);
     }
 
+    ctx.restore();
+  }
+
+  _drawOnboardingGuides(ctx) {
+    if (this.difficulty === 'master') return;
+
+    let targetX = null;
+    let targetY = null;
+    let offsetY = 26;
+    let label = '';
+
+    if (this.mode === 'solar_system') {
+      if (this.solarNextIdx < 2 && this.solarPlanets[this.solarNextIdx]) {
+        const pl = this.solarPlanets[this.solarNextIdx];
+        targetX = pl.sx;
+        targetY = pl.sy;
+        offsetY = pl.visualRadius + 24;
+        label = t('canvasHintPlanet');
+      }
+    } else {
+      const done = this.edges.filter((e) => e.completed).length;
+      if (done < 2 || this.difficulty === 'learning') {
+        if (this.anchorIndex === null) {
+          // Point to nearest unlinked star to the player
+          let best = null;
+          let bestD = Infinity;
+          for (const st of this.stars) {
+            if (!this._hasUncompletedEdges(st.index)) continue;
+            const d = Math.hypot(st.sx - this.player.x, st.sy - this.player.y);
+            if (d < bestD) {
+              bestD = d;
+              best = st;
+            }
+          }
+          if (best && (done < 2 || this.difficulty === 'learning')) {
+            targetX = best.sx;
+            targetY = best.sy;
+            offsetY = best.radius + 22;
+            label = t('canvasHintStep1');
+          }
+        } else if (done < 2) {
+          // Point to nearest valid neighbor star from active anchor
+          const edge = this.edges.find(
+            (e) => !e.completed && (e.a === this.anchorIndex || e.b === this.anchorIndex)
+          );
+          if (edge) {
+            const nextIdx = edge.a === this.anchorIndex ? edge.b : edge.a;
+            const st = this.stars[nextIdx];
+            if (st) {
+              targetX = st.sx;
+              targetY = st.sy;
+              offsetY = st.radius + 24;
+              label = t('canvasHintStep2');
+            }
+          }
+        }
+      }
+    }
+
+    if (targetX === null || !label) return;
+
+    const bob = Math.sin(this.time * 5.2) * 4;
+    const py = targetY - offsetY + bob;
+
+    ctx.save();
+    ctx.font = '700 11px "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif';
+    const textW = ctx.measureText(label).width;
+    const padX = 10;
+    const boxW = textW + padX * 2;
+    const boxH = 22;
+    const bx = clamp(targetX - boxW * 0.5, 10, this.width - boxW - 10);
+    const by = Math.max(96, py - boxH);
+
+    // Pill background
+    ctx.fillStyle = 'rgba(232, 196, 118, 0.94)';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxW, boxH, 11);
+    ctx.fill();
+
+    // Pointer triangle
+    const tipX = clamp(targetX, bx + 12, bx + boxW - 12);
+    ctx.beginPath();
+    ctx.moveTo(tipX - 5, by + boxH - 1);
+    ctx.lineTo(tipX + 5, by + boxH - 1);
+    ctx.lineTo(tipX, by + boxH + 6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#091426';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx + boxW * 0.5, by + boxH * 0.5 + 0.5);
     ctx.restore();
   }
 

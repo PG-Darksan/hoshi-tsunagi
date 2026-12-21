@@ -314,3 +314,179 @@ export function getLocalSeasonKey(seasonId, country) {
   };
   return flip[seasonId] || seasonId;
 }
+
+/**
+ * Converts a day-of-year (1..365) into a localized month/day string.
+ */
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const ES_MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const FR_MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+
+function dayOfYearToMonthDay(doy) {
+  let d = ((Math.round(doy) - 1) % 365 + 365) % 365 + 1;
+  let m = 0;
+  while (m < 11 && d > DAYS_IN_MONTH[m]) {
+    d -= DAYS_IN_MONTH[m];
+    m++;
+  }
+  return { month: m + 1, day: d };
+}
+
+export function formatMonthDay(doy, lang = 'ja') {
+  const { month, day } = dayOfYearToMonthDay(doy);
+  if (lang === 'ja' || lang === 'zh') return `${month}月${day}日`;
+  if (lang === 'ko') return `${month}월 ${day}일`;
+  if (lang === 'es') return `${day} ${ES_MONTHS[month - 1]}`;
+  if (lang === 'fr') return `${day} ${FR_MONTHS[month - 1]}`;
+  return `${EN_MONTHS[month - 1]} ${day}`;
+}
+
+/**
+ * Computes exact evening (around 21:00 local time) observing schedule, compass direction,
+ * maximum altitude, circumpolar status, and global best-region hint for any celestial object.
+ *
+ * @param {number} raHours Right Ascension in hours [0..24)
+ * @param {number} decDeg  Declination in degrees [-90..+90]
+ * @param {object} country Country preset from COUNTRIES
+ * @param {string} lang    Current UI language
+ */
+export function getObservingSchedule(raHours, decDeg, country, lang = 'ja') {
+  const lat = country?.lat ?? 35.7;
+  const vis = getVisibilityForCountry(decDeg, country);
+
+  // At Mar 21 (day 80), 21:00 local time has LST ≈ 9.0h.
+  // Peak evening culmination day of year:
+  const raShiftHours = ((raHours - 9) % 24 + 24) % 24;
+  const peakDoy = ((80 + raShiftHours * (365.25 / 24) - 1) % 365) + 1;
+
+  // Circumpolar check: never sets if same hemisphere and |lat| + |dec| >= 90
+  const isCircumpolar = lat * decDeg > 0 && Math.abs(lat) + Math.abs(decDeg) >= 90;
+  const halfSpan = vis.status === 'prime' ? 74 : vis.status === 'low' ? 50 : 65;
+  const startDoy = peakDoy - halfSpan;
+  const endDoy = peakDoy + halfSpan;
+
+  const startStr = formatMonthDay(startDoy, lang);
+  const endStr = formatMonthDay(endDoy, lang);
+  const peakStr = formatMonthDay(peakDoy, lang);
+
+  // Compass direction to look when object culminates highest
+  let dirKey = 'zenith';
+  if (decDeg > lat + 10) dirKey = 'north';
+  else if (decDeg < lat - 10) dirKey = 'south';
+
+  const dirLabels = {
+    ja: { north: '北の空', south: '南の空', zenith: '真上（天頂）付近' },
+    en: { north: 'Northern Sky', south: 'Southern Sky', zenith: 'Near Overhead (Zenith)' },
+    zh: { north: '北方天空', south: '南方天空', zenith: '头顶天顶附近' },
+    ko: { north: '북쪽 하늘', south: '남쪽 하늘', zenith: '머리 위(천정) 부근' },
+    es: { north: 'Cielo Norte', south: 'Cielo Sur', zenith: 'Cerca del Cenit (Arriba)' },
+    fr: { north: 'Ciel Nord', south: 'Ciel Sud', zenith: 'Près du Zénith' },
+  };
+  const direction = (dirLabels[lang] || dirLabels.en)[dirKey];
+
+  // Where on Earth this object is visible (latitude band)
+  const minLat = Math.max(-90, Math.round(decDeg - 75));
+  const maxLat = Math.min(90, Math.round(decDeg + 75));
+  const whereTexts = {
+    ja:
+      decDeg >= 40
+        ? '日本・米国・欧州・韓国など北半球の各地（赤道付近まで）'
+        : decDeg <= -40
+          ? 'オーストラリア・ブラジル・チリなど南半球・赤道圏（日本本土からは地平線下）'
+          : '日本を含む北半球・赤道圏・南半球の世界中で観測可能',
+    en:
+      decDeg >= 40
+        ? 'Northern Hemisphere (Japan, USA, Europe, Korea down to Equator)'
+        : decDeg <= -40
+          ? 'Southern Hemisphere & Tropics (Australia, Brazil, Chile, Singapore)'
+          : 'Worldwide — visible across Northern, Equatorial & Southern skies',
+    zh:
+      decDeg >= 40
+        ? '北半球各地（中国、日本、美国、欧洲、韩国至赤道带）'
+        : decDeg <= -40
+          ? '南半球与赤道带（澳大利亚、巴西、智利、新加坡等）'
+          : '全球大部分地区（南北半球及赤道均可观测）',
+    ko:
+      decDeg >= 40
+        ? '한국·일본·미국·유럽 등 북반구 전역(적도 부근까지)'
+        : decDeg <= -40
+          ? '호주·브라질·칠레·싱가포르 등 남반구 및 적도 지역'
+          : '한국을 포함한 북반구·적도·남반구 전 세계에서 관측 가능',
+    es:
+      decDeg >= 40
+        ? 'Hemisferio Norte (EE. UU., Europa, Japón, Corea hasta el Ecuador)'
+        : decDeg <= -40
+          ? 'Hemisferio Sur y trópicos (Chile, Brasil, Australia, Singapur)'
+          : 'Visible en todo el mundo (Norte, Ecuador y Sur)',
+    fr:
+      decDeg >= 40
+        ? 'Hémisphère Nord (Europe, États-Unis, Japon, Corée jusqu’à l’Équateur)'
+        : decDeg <= -40
+          ? 'Hémisphère Sud et tropiques (Australie, Chili, Brésil, Singapour)'
+          : 'Visible dans le monde entier (Nord, Équateur et Sud)',
+  };
+
+  let dateRangeText = '';
+  if (vis.status === 'hidden') {
+    const hiddenTpl = {
+      ja: `この国からは見えません（観測可能地域では ${startStr}〜${endStr} 頃が見頃）`,
+      en: `Below horizon here (best seen ${startStr} – ${endStr} in visible regions)`,
+      zh: `本地位于地平线以下（在可见地区约 ${startStr}～${endStr} 最佳）`,
+      ko: `이 지역에서는 지평선 아래 (관측 가능 지역 기준 ${startStr} ~ ${endStr})`,
+      es: `Bajo el horizonte aquí (mejor del ${startStr} al ${endStr} en regiones visibles)`,
+      fr: `Sous l’horizon ici (idéal du ${startStr} au ${endStr} dans les zones visibles)`,
+    };
+    dateRangeText = hiddenTpl[lang] || hiddenTpl.en;
+  } else if (isCircumpolar) {
+    const circTpl = {
+      ja: `1月1日〜12月31日（一年中見られる周極星・特におすすめ: ${startStr}〜${endStr}）`,
+      en: `Jan 1 – Dec 31 (Year-round circumpolar · Best evening view: ${startStr} – ${endStr})`,
+      zh: `1月1日～12月31日（全年可见拱极星・最佳观赏期：${startStr}～${endStr}）`,
+      ko: `1월 1일 ~ 12월 31일 (연중 관측 가능 주극성 · 최적기: ${startStr} ~ ${endStr})`,
+      es: `1 ene – 31 dic (Circumpolar todo el año · Óptimo: ${startStr} – ${endStr})`,
+      fr: `1 janv. – 31 déc. (Circumpolaire toute l’année · Idéal : ${startStr} – ${endStr})`,
+    };
+    dateRangeText = circTpl[lang] || circTpl.en;
+  } else {
+    const normTpl = {
+      ja: `${startStr}〜${endStr}（夜の21時頃・最盛期 ${peakStr} 頃）`,
+      en: `${startStr} – ${endStr} (evening ~9 PM · Peak around ${peakStr})`,
+      zh: `${startStr}～${endStr}（晚间21时左右・最佳观测日 ${peakStr} 前后）`,
+      ko: `${startStr} ~ ${endStr} (밤 9시 기준 · 절정기 ${peakStr}경)`,
+      es: `${startStr} – ${endStr} (noche ~21:00 · Máximo hacia ${peakStr})`,
+      fr: `${startStr} – ${endStr} (soirée ~21h · Pic vers le ${peakStr})`,
+    };
+    dateRangeText = normTpl[lang] || normTpl.en;
+  }
+
+  const altLabels = {
+    ja: `最大高度 ${vis.maxAlt}°`,
+    en: `Max Alt ${vis.maxAlt}°`,
+    zh: `最大高度 ${vis.maxAlt}°`,
+    ko: `최대 고도 ${vis.maxAlt}°`,
+    es: `Alt. máx. ${vis.maxAlt}°`,
+    fr: `Hauteur max. ${vis.maxAlt}°`,
+  };
+  const skyPositionText =
+    vis.status === 'hidden'
+      ? '—'
+      : `${direction} · ${altLabels[lang] || altLabels.en}`;
+
+  return {
+    status: vis.status,
+    maxAlt: vis.maxAlt,
+    isCircumpolar,
+    startStr,
+    endStr,
+    peakStr,
+    dateRangeText,
+    shortRange: isCircumpolar
+      ? (lang === 'ja' || lang === 'zh' ? '1/1〜12/31 (通年)' : lang === 'ko' ? '1/1~12/31 (연중)' : 'Year-round')
+      : `${startStr}–${endStr}`,
+    direction,
+    skyPositionText,
+    whereOnEarth: whereTexts[lang] || whereTexts.en,
+    latBand: `${minLat >= 0 ? `${minLat}°N` : `${Math.abs(minLat)}°S`} – ${maxLat >= 0 ? `${maxLat}°N` : `${Math.abs(maxLat)}°S`}`,
+  };
+}

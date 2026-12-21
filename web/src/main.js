@@ -14,7 +14,7 @@ import {
   getStarFact,
 } from './data/constellationI18n.js';
 import { PLANETS, DEEP_SKY_OBJECTS, getDeepSkyName } from './data/cosmos.js';
-import { COUNTRIES, getCountryById, getVisibilityForCountry } from './i18n/countries.js';
+import { COUNTRIES, getCountryById, getObservingSchedule } from './i18n/countries.js';
 import { LANGUAGES, setLanguage, getLanguage, t, pickLoc } from './i18n/locales.js';
 import { audio, haptic } from './engine/audio.js';
 import { AstroweaverGame } from './engine/game.js';
@@ -47,6 +47,7 @@ function loadProgress() {
     difficulty: 'normal',
     lang: initLang,
     country: defaultCountry,
+    seenTutorial: false,
     bgm: true,
     sfx: true,
   };
@@ -102,6 +103,7 @@ class AstroweaverApp {
       codexMount: document.getElementById('codex-mount'),
       btnOpenRegion: document.getElementById('btn-open-region'),
       modalRegion: document.getElementById('modal-region'),
+      modalTutorial: document.getElementById('modal-tutorial'),
       regionMount: document.getElementById('region-picker-mount'),
       hudName: document.getElementById('hud-constellation-name'),
       hudEn: document.getElementById('hud-constellation-en'),
@@ -110,6 +112,7 @@ class AstroweaverApp {
       hudTime: document.getElementById('hud-time'),
       hudEdges: document.getElementById('hud-edges'),
       hudShields: document.getElementById('hud-shields'),
+      hudObjective: document.getElementById('hud-objective'),
       starBanner: document.getElementById('star-banner'),
       starBannerTitle: document.getElementById('star-banner-title'),
       starBannerDetail: document.getElementById('star-banner-detail'),
@@ -122,6 +125,7 @@ class AstroweaverApp {
       modalResult: document.getElementById('modal-result'),
       loreTitle: document.getElementById('lore-title'),
       loreSub: document.getElementById('lore-sub'),
+      loreSchedule: document.getElementById('lore-schedule'),
       loreTip: document.getElementById('lore-tip'),
       loreMyth: document.getElementById('lore-myth'),
       loreStarsSection: document.getElementById('lore-stars-section'),
@@ -316,6 +320,25 @@ class AstroweaverApp {
       this.game.resume();
     });
 
+    document.getElementById('btn-pause-tutorial')?.addEventListener('click', () => {
+      audio.init();
+      audio.playUiTap();
+      this.$.modalPause.classList.remove('is-open');
+      this.$.modalTutorial.classList.add('is-open');
+    });
+
+    document.getElementById('btn-tutorial-start')?.addEventListener('click', () => {
+      audio.init();
+      audio.playUiTap();
+      this.progress.seenTutorial = true;
+      saveProgress(this.progress);
+      this.$.modalTutorial.classList.remove('is-open');
+      if (this.game.phase === 'paused') {
+        this.game.phase = this.game._pausedFrom || 'playing';
+        this.game.input.setEnabled(true);
+      }
+    });
+
     document.getElementById('btn-restart')?.addEventListener('click', () => {
       audio.init();
       audio.playUiTap();
@@ -443,6 +466,12 @@ class AstroweaverApp {
     this.showScreen('play');
     this.game.resize();
     startFn();
+    if (!this.progress.seenTutorial) {
+      this.game._pausedFrom = this.game.phase;
+      this.game.phase = 'paused';
+      this.game.input.setEnabled(false);
+      this.$.modalTutorial.classList.add('is-open');
+    }
   }
 
   _restartCurrentMode() {
@@ -464,6 +493,7 @@ class AstroweaverApp {
     this.$.modalLore.classList.remove('is-open');
     this.$.modalResult.classList.remove('is-open');
     this.$.modalRegion.classList.remove('is-open');
+    this.$.modalTutorial.classList.remove('is-open');
   }
 
   showScreen(name) {
@@ -477,6 +507,17 @@ class AstroweaverApp {
   _handleBackAction() {
     if (this.$.modalRegion.classList.contains('is-open')) {
       this.$.modalRegion.classList.remove('is-open');
+      return true;
+    }
+
+    if (this.$.modalTutorial.classList.contains('is-open')) {
+      this.$.modalTutorial.classList.remove('is-open');
+      this.progress.seenTutorial = true;
+      saveProgress(this.progress);
+      if (this.game.phase === 'paused') {
+        this.game.phase = this.game._pausedFrom || 'playing';
+        this.game.input.setEnabled(true);
+      }
       return true;
     }
 
@@ -551,6 +592,9 @@ class AstroweaverApp {
     this.$.hudTime.textContent = `${Math.ceil(hud.timeLeft)}s`;
     this.$.hudTime.classList.toggle('is-urgent', hud.timeLeft <= 10);
     this.$.hudEdges.textContent = hud.progressText || '';
+    if (this.$.hudObjective) {
+      this.$.hudObjective.textContent = hud.objectiveText || '';
+    }
 
     if (hud.combo > 1) {
       this.$.hudCombo.textContent = t('hudCombo', { n: hud.combo });
@@ -590,6 +634,33 @@ class AstroweaverApp {
     }, 3800);
   }
 
+  _renderScheduleHtml(ra, dec, country) {
+    const sched = getObservingSchedule(ra ?? 6, dec, country, getLanguage());
+    const visLabel = t(sched.status === 'prime' ? 'visPrime' : sched.status === 'low' ? 'visLow' : 'visHidden');
+    return `
+      <div class="obs-guide-card vis-${sched.status}">
+        <div class="obs-guide-head">
+          <span>${t('obsCardTitle')}</span>
+          <strong class="obs-vis-pill">${country.flag} ${visLabel}</strong>
+        </div>
+        <div class="obs-guide-rows">
+          <div class="obs-row">
+            <span class="obs-k">${t('obsWhenLabel')}</span>
+            <strong class="obs-v">${sched.dateRangeText}</strong>
+          </div>
+          <div class="obs-row">
+            <span class="obs-k">${t('obsWhereSkyLabel')}</span>
+            <strong class="obs-v">${sched.skyPositionText}</strong>
+          </div>
+          <div class="obs-row">
+            <span class="obs-k">${t('obsWhereEarthLabel')}</span>
+            <strong class="obs-v">${sched.whereOnEarth}</strong>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   _handleConstellationCleared({ constellation, isLastStage, mode }) {
     const entry = this.progress.constellations[constellation.id] || { clears: 0, quizCorrect: 0 };
     entry.clears += 1;
@@ -599,6 +670,9 @@ class AstroweaverApp {
     const country = getCountryById(this.progress.country);
     this.$.loreTitle.textContent = getConstellationName(constellation);
     this.$.loreSub.textContent = `${constellation.nameEn} · ${t(`seasons.${constellation.season}.name`)} · ${constellation.brightestStar}`;
+    if (this.$.loreSchedule) {
+      this.$.loreSchedule.innerHTML = this._renderScheduleHtml(constellation.ra, constellation.dec, country);
+    }
     this.$.loreTip.textContent = getConstellationTip(constellation, undefined, country);
     this.$.loreMyth.textContent = getConstellationMyth(constellation);
 
@@ -625,20 +699,21 @@ class AstroweaverApp {
     saveProgress(this.progress);
 
     const country = getCountryById(this.progress.country);
-    const vis = getVisibilityForCountry(deepSky.dec, country);
-    const visLabel = t(vis.status === 'prime' ? 'visPrime' : vis.status === 'low' ? 'visLow' : 'visHidden');
     const hostConst = CONSTELLATION_MAP[deepSky.hostConstId];
 
     this.$.loreTitle.textContent = getDeepSkyName(deepSky);
     this.$.loreSub.textContent = `${deepSky.messier} · ${pickLoc(deepSky.category)} · ${deepSky.distance}`;
+    if (this.$.loreSchedule) {
+      this.$.loreSchedule.innerHTML = this._renderScheduleHtml(deepSky.ra, deepSky.dec, country);
+    }
     this.$.loreTip.textContent = pickLoc(deepSky.findingTip);
     this.$.loreMyth.textContent = pickLoc(deepSky.summary);
 
     this.$.loreStarsSection.style.display = 'block';
     this.$.loreStars.innerHTML = `
       <div class="lore-star-row">
-        <strong>${t('codexVisibilityFrom', { country: `${country.flag} ${pickLoc(country.shortNames)}` })}</strong>
-        <span>${visLabel} ${vis.maxAlt > 0 ? `(${vis.maxAlt}°)` : ''} · ${t('codexHostConst')}: ${hostConst ? getConstellationName(hostConst) : '—'}</span>
+        <strong>${t('codexHostConst')}</strong>
+        <span>${hostConst ? getConstellationName(hostConst) : '—'} · ${deepSky.distance}</span>
       </div>
     `;
 

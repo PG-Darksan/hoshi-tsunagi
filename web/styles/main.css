@@ -1786,3 +1786,146 @@ button {
     display: none;
   }
 }
+
+/* ======================== OBSERVING SCHEDULE CARD ======================== */
+
+.obs-guide-card {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(6, 14, 28, 0.82);
+  border: 1px solid var(--border-hairline);
+}
+
+.obs-guide-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(232, 196, 118, 0.14);
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.obs-vis-pill {
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+.obs-guide-card.vis-prime .obs-vis-pill {
+  color: var(--emerald);
+}
+
+.obs-guide-card.vis-low .obs-vis-pill {
+  color: var(--gold-bright);
+}
+
+.obs-guide-card.vis-hidden .obs-vis-pill {
+  color: var(--text-muted);
+}
+
+.obs-guide-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.obs-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.obs-k {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+}
+
+.obs-v {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--star-ivory);
+  line-height: 1.45;
+}
+
+.meta-tag-date {
+  color: var(--gold-bright);
+  border-color: rgba(232, 196, 118, 0.28);
+  background: rgba(232, 196, 118, 0.08);
+}
+
+/* ======================== LIVE OBJECTIVE BAR & QUICK TUTORIAL ======================== */
+
+.play-bottom-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hud-objective {
+  align-self: center;
+  max-width: min(92vw, 460px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(7, 16, 32, 0.82);
+  border: 1px solid var(--border-hairline);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--gold-bright);
+  text-align: center;
+  line-height: 1.35;
+}
+
+.hud-objective:empty {
+  display: none;
+}
+
+.modal-tutorial {
+  max-width: 480px;
+}
+
+.tut-steps {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tut-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(7, 15, 30, 0.82);
+  border: 1px solid rgba(232, 196, 118, 0.2);
+}
+
+.tut-diagram {
+  width: 88px;
+  height: 56px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 50%, #122645 0%, #071020 100%);
+  border: 1px solid rgba(232, 196, 118, 0.16);
+  display: grid;
+  place-items: center;
+}
+
+.tut-text strong {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--gold-bright);
+  margin-bottom: 3px;
+}
+
+.tut-text p {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}

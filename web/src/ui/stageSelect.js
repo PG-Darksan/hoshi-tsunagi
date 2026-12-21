@@ -8,8 +8,8 @@
 
 import { CONSTELLATION_MAP, SEASONS } from '../data/constellations.js';
 import { getConstellationName } from '../data/constellationI18n.js';
-import { getVisibilityForCountry, getLocalSeasonKey, shouldInvertSky } from '../i18n/countries.js';
-import { t, pickLoc } from '../i18n/locales.js';
+import { getVisibilityForCountry, getObservingSchedule, getLocalSeasonKey, shouldInvertSky } from '../i18n/countries.js';
+import { t, pickLoc, getLanguage } from '../i18n/locales.js';
 import { audio } from '../engine/audio.js';
 
 export class StageSelectUI {
@@ -90,6 +90,8 @@ export class StageSelectUI {
                 (id) => getVisibilityForCountry(CONSTELLATION_MAP[id].dec, country).status !== 'hidden'
               ).length;
               const isFlipped = shouldInvertSky(CONSTELLATION_MAP[s.constellationIds[0]], country);
+              const repConst = CONSTELLATION_MAP[s.constellationIds[0]];
+              const repSched = getObservingSchedule(repConst.ra ?? 6, repConst.dec, country, getLanguage());
 
               return `
                 <article class="season-card ${visibleCount === 0 ? 'is-virtual-sky' : ''}">
@@ -107,6 +109,7 @@ export class StageSelectUI {
 
                   <div class="season-local-meta">
                     <span class="meta-tag">${t('localSeasonTag', { season: localSeasonLabel })}</span>
+                    <span class="meta-tag meta-tag-date">${repSched.shortRange} · ${repSched.direction}</span>
                     ${isFlipped ? `<span class="meta-tag meta-tag-south">${t('southFlipNotice')}</span>` : ''}
                   </div>
 

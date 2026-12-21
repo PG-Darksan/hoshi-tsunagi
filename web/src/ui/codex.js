@@ -28,8 +28,8 @@ import {
   getPlanetName,
   getDeepSkyName,
 } from '../data/cosmos.js';
-import { getVisibilityForCountry, shouldInvertSky } from '../i18n/countries.js';
-import { t, pickLoc } from '../i18n/locales.js';
+import { getVisibilityForCountry, getObservingSchedule, shouldInvertSky } from '../i18n/countries.js';
+import { t, pickLoc, getLanguage } from '../i18n/locales.js';
 import { audio } from '../engine/audio.js';
 import { drawPlanet, drawDeepSkyObject } from '../engine/cosmicRenderer.js';
 
@@ -132,8 +132,8 @@ export class StarCodexUI {
     const stat = progress.constellations[active.id] || { clears: 0, quizCorrect: 0 };
     const star = active.stars[this.selectedStarIdx] || active.stars[0];
     const spec = SPECTRAL_COLORS[star.spectral] || SPECTRAL_COLORS.A;
-    const vis = getVisibilityForCountry(active.dec, country);
-    const visLabel = t(vis.status === 'prime' ? 'visPrime' : vis.status === 'low' ? 'visLow' : 'visHidden');
+    const sched = getObservingSchedule(active.ra ?? 6, active.dec, country, getLanguage());
+    const visLabel = t(sched.status === 'prime' ? 'visPrime' : sched.status === 'low' ? 'visLow' : 'visHidden');
     const inverted = shouldInvertSky(active, country);
 
     body.innerHTML = `
@@ -150,13 +150,13 @@ export class StarCodexUI {
           ${list
             .map((c) => {
               const cStat = progress.constellations[c.id] || { clears: 0 };
-              const cVis = getVisibilityForCountry(c.dec, country);
-              const vIcon = cVis.status === 'prime' ? '◎' : cVis.status === 'low' ? '△' : '×';
+              const cSched = getObservingSchedule(c.ra ?? 6, c.dec, country, getLanguage());
+              const vIcon = cSched.status === 'prime' ? '◎' : cSched.status === 'low' ? '△' : '×';
               return `
                 <button class="codex-item ${c.id === active.id ? 'is-selected' : ''} ${cStat.clears > 0 ? 'is-cleared' : ''}" data-cid="${c.id}">
                   <div class="codex-item-main">
                     <span class="codex-item-name">${getConstellationName(c)}</span>
-                    <span class="codex-item-en">${c.nameEn} · ${vIcon}</span>
+                    <span class="codex-item-en">${vIcon} ${cSched.shortRange}</span>
                   </div>
                   <div class="codex-item-meta">
                     <span class="codex-status-mark">${cStat.clears > 0 ? `★ ${cStat.clears}` : t('codexUnexplored')}</span>
@@ -197,9 +197,25 @@ export class StarCodexUI {
               <div class="codex-record">${t('codexRecord', { c: stat.clears, q: stat.quizCorrect })}</div>
             </div>
 
-            <div class="codex-vis-banner vis-${vis.status}">
-              <span>${t('codexVisibilityFrom', { country: `${country.flag} ${pickLoc(country.shortNames)}` })}</span>
-              <strong>${visLabel} ${vis.maxAlt > 0 ? `(${vis.maxAlt}°)` : ''}</strong>
+            <div class="obs-guide-card vis-${sched.status}">
+              <div class="obs-guide-head">
+                <span>${t('obsCardTitle')}</span>
+                <strong class="obs-vis-pill">${country.flag} ${visLabel}</strong>
+              </div>
+              <div class="obs-guide-rows">
+                <div class="obs-row">
+                  <span class="obs-k">${t('obsWhenLabel')}</span>
+                  <strong class="obs-v">${sched.dateRangeText}</strong>
+                </div>
+                <div class="obs-row">
+                  <span class="obs-k">${t('obsWhereSkyLabel')}</span>
+                  <strong class="obs-v">${sched.skyPositionText}</strong>
+                </div>
+                <div class="obs-row">
+                  <span class="obs-k">${t('obsWhereEarthLabel')}</span>
+                  <strong class="obs-v">${sched.whereOnEarth}</strong>
+                </div>
+              </div>
             </div>
 
             <div class="codex-guide-entry">
@@ -322,6 +338,17 @@ export class StarCodexUI {
               <div class="codex-record">${scans > 0 ? `★ ${scans}` : t('codexUnexplored')}</div>
             </div>
 
+            <div class="obs-guide-card vis-prime">
+              <div class="obs-guide-head">
+                <span>${t('obsPlanetWhenLabel')}</span>
+              </div>
+              <div class="obs-guide-rows">
+                <div class="obs-row">
+                  <strong class="obs-v">${pickLoc(active.observingWindow)}</strong>
+                </div>
+              </div>
+            </div>
+
             <div class="cosmic-metrics-grid">
               <div class="metric-box"><span>${t('codexDistSun')}</span><strong>${active.distSun}</strong></div>
               <div class="metric-box"><span>${t('codexDiameter')}</span><strong>${active.diameter}</strong></div>
@@ -400,8 +427,8 @@ export class StarCodexUI {
   _renderNebulaeTab(body, progress, country) {
     const active = DEEP_SKY_MAP[this.selectedNebulaId] || DEEP_SKY_OBJECTS[0];
     const clears = progress.deepSky?.[active.id] || 0;
-    const vis = getVisibilityForCountry(active.dec, country);
-    const visLabel = t(vis.status === 'prime' ? 'visPrime' : vis.status === 'low' ? 'visLow' : 'visHidden');
+    const sched = getObservingSchedule(active.ra ?? 6, active.dec, country, getLanguage());
+    const visLabel = t(sched.status === 'prime' ? 'visPrime' : sched.status === 'low' ? 'visLow' : 'visHidden');
     const hostConst = CONSTELLATION_MAP[active.hostConstId];
 
     body.innerHTML = `
@@ -409,13 +436,13 @@ export class StarCodexUI {
         <div class="codex-list">
           ${DEEP_SKY_OBJECTS.map((d) => {
             const done = (progress.deepSky?.[d.id] || 0) > 0;
-            const dVis = getVisibilityForCountry(d.dec, country);
-            const vIcon = dVis.status === 'prime' ? '◎' : dVis.status === 'low' ? '△' : '×';
+            const dSched = getObservingSchedule(d.ra ?? 6, d.dec, country, getLanguage());
+            const vIcon = dSched.status === 'prime' ? '◎' : dSched.status === 'low' ? '△' : '×';
             return `
               <button class="codex-item ${d.id === active.id ? 'is-selected' : ''} ${done ? 'is-cleared' : ''}" data-nid="${d.id}">
                 <div class="codex-item-main">
                   <span class="codex-item-name">${getDeepSkyName(d)}</span>
-                  <span class="codex-item-en">${d.messier} · ${d.distance} · ${vIcon}</span>
+                  <span class="codex-item-en">${vIcon} ${dSched.shortRange} · ${d.messier}</span>
                 </div>
                 <div class="codex-item-meta">
                   <span class="codex-status-mark">${done ? `★ ${progress.deepSky[d.id]}` : t('codexUnexplored')}</span>
@@ -439,9 +466,25 @@ export class StarCodexUI {
               <div class="codex-record">${clears > 0 ? `★ ${clears}` : t('codexUnexplored')}</div>
             </div>
 
-            <div class="codex-vis-banner vis-${vis.status}">
-              <span>${t('codexVisibilityFrom', { country: `${country.flag} ${pickLoc(country.shortNames)}` })}</span>
-              <strong>${visLabel} ${vis.maxAlt > 0 ? `(${vis.maxAlt}°)` : ''}</strong>
+            <div class="obs-guide-card vis-${sched.status}">
+              <div class="obs-guide-head">
+                <span>${t('obsCardTitle')}</span>
+                <strong class="obs-vis-pill">${country.flag} ${visLabel}</strong>
+              </div>
+              <div class="obs-guide-rows">
+                <div class="obs-row">
+                  <span class="obs-k">${t('obsWhenLabel')}</span>
+                  <strong class="obs-v">${sched.dateRangeText}</strong>
+                </div>
+                <div class="obs-row">
+                  <span class="obs-k">${t('obsWhereSkyLabel')}</span>
+                  <strong class="obs-v">${sched.skyPositionText}</strong>
+                </div>
+                <div class="obs-row">
+                  <span class="obs-k">${t('obsWhereEarthLabel')}</span>
+                  <strong class="obs-v">${sched.whereOnEarth}</strong>
+                </div>
+              </div>
             </div>
 
             <div class="cosmic-metrics-grid">
