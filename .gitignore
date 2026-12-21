@@ -1,0 +1,14 @@
+# Android build & local secrets
+android/local.properties
+android/keystore/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/www/
+dist-android/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.iml
+.idea/

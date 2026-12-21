@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#050B16" />
+  <meta name="description" content="夜空を駆けて実在の星座を結ぶ天体アクションゲーム『星繋ぎの天球（Astroweaver）』。四季の16星座と大三角・大曲線を遊びながら学べます。" />
+  <title>星繋ぎの天球 — Astroweaver | 星座アクションゲーム</title>
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <div id="app" class="app-root">
+    <!-- Full-bleed live night sky canvas -->
+    <canvas id="game-canvas" class="game-canvas" aria-label="星座アクションゲーム画面"></canvas>
+
+    <!-- ================= TITLE SCREEN ================= -->
+    <section id="screen-title" class="screen screen-title is-active" aria-label="タイトル画面">
+      <header class="title-topbar">
+        <div class="audio-controls">
+          <button id="btn-toggle-bgm" class="pill-btn" type="button">BGM: ON</button>
+          <button id="btn-toggle-sfx" class="pill-btn" type="button">効果音: ON</button>
+        </div>
+      </header>
+
+      <main class="title-center">
+        <div class="title-emblem" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="52" height="52" fill="none">
+            <circle cx="32" cy="32" r="27" stroke="#E8C476" stroke-opacity="0.45" stroke-width="1.2" />
+            <circle cx="32" cy="32" r="19" stroke="#E8C476" stroke-opacity="0.28" stroke-dasharray="3 5" stroke-width="1" />
+            <path d="M32 6L35.4 28.6L58 32L35.4 35.4L32 58L28.6 35.4L6 32L28.6 28.6Z" fill="#F6E2B3" />
+          </svg>
+        </div>
+
+        <p class="title-kicker">ASTROWEAVER</p>
+        <h1 class="title-heading">星繋ぎの天球</h1>
+        <p class="title-tagline">星霊を操り、暗黒隕石をかわして四季の星座を紡ぐ天体アクション</p>
+
+        <nav class="title-menu" aria-label="メインメニュー">
+          <button id="btn-play-campaign" class="btn-primary btn-lg" type="button">
+            <span>四季の星旅</span>
+            <small>全4章・20星図を巡る</small>
+          </button>
+          <button id="btn-play-endless" class="btn-secondary btn-lg" type="button">
+            <span>星空サバイバル</span>
+            <small>連続星図＆星空鑑定</small>
+          </button>
+          <div class="title-menu-row">
+            <button id="btn-open-codex" class="btn-ghost" type="button">星座図鑑・練習</button>
+            <button id="btn-open-howto" class="btn-ghost" type="button">遊び方・操作</button>
+          </div>
+        </nav>
+
+        <div id="title-stats" class="title-stats"></div>
+      </main>
+    </section>
+
+    <!-- ================= STAGE SELECT SCREEN ================= -->
+    <section id="screen-stages" class="screen screen-scroll" aria-label="季節の星域選択">
+      <header class="sub-topbar">
+        <button class="back-btn" data-nav="title" type="button">← タイトルへ</button>
+        <span class="topbar-label">四季の星旅</span>
+        <span class="topbar-spacer"></span>
+      </header>
+      <div id="stages-mount" class="screen-body"></div>
+    </section>
+
+    <!-- ================= STAR CODEX SCREEN ================= -->
+    <section id="screen-codex" class="screen screen-scroll" aria-label="星座図鑑">
+      <header class="sub-topbar">
+        <button class="back-btn" data-nav="title" type="button">← タイトルへ</button>
+        <span class="topbar-label">星座図鑑</span>
+        <span class="topbar-spacer"></span>
+      </header>
+      <div id="codex-mount" class="screen-body"></div>
+    </section>
+
+    <!-- ================= HOW TO PLAY SCREEN ================= -->
+    <section id="screen-howto" class="screen screen-scroll" aria-label="遊び方">
+      <header class="sub-topbar">
+        <button class="back-btn" data-nav="title" type="button">← タイトルへ</button>
+        <span class="topbar-label">遊び方・操作ガイド</span>
+        <span class="topbar-spacer"></span>
+      </header>
+      <div class="screen-body howto-shell">
+        <p class="eyebrow">FIELD MANUAL ・ 操作とコツ</p>
+        <h2 class="section-title">星を紡ぎ、夜空を守る</h2>
+
+        <div class="howto-grid">
+          <article class="howto-item">
+            <span class="howto-step">01</span>
+            <h3>自由に飛翔して星を結ぶ</h3>
+            <p>画面の好きな場所をドラッグ（PCはWASD／矢印キー）で星霊を操作。星に触れて光の糸を繋ぎ、隣の星へ飛び込むと星座線が確定します。</p>
+          </article>
+          <article class="howto-item">
+            <span class="howto-step">02</span>
+            <h3>閃光ダッシュで無敵回避</h3>
+            <p>右下の「閃光」ボタン（PCは Space / Shift）で無敵ダッシュ！隕石をすり抜け、影の星雲を吹き飛ばせます。</p>
+          </article>
+          <article class="howto-item">
+            <span class="howto-step">03</span>
+            <h3>星線斬りで敵を一掃</h3>
+            <p>星と星を結んだ瞬間、光線上にいる暗黒隕石や追尾エネミーを一閃して撃破！高得点ボーナスを獲得できます。</p>
+          </article>
+          <article class="howto-item">
+            <span class="howto-step">04</span>
+            <h3>天体パルス＆星空鑑定</h3>
+            <p>「星波」ボタン（PCは E / Q）で周囲の敵を弾き飛ばし、星座のガイド線と星名を照光。途中の「星空鑑定」では形を見て正しいゲートへ飛び込もう！</p>
+          </article>
+        </div>
+
+        <div class="howto-footer">
+          <button class="btn-primary" data-nav="title" type="button">タイトルへ戻る</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= GAMEPLAY HUD SCREEN ================= -->
+    <section id="screen-play" class="screen screen-play" aria-label="プレイ中HUD">
+      <div class="hud-header-group">
+        <header class="hud-top">
+          <div class="hud-left">
+            <button id="btn-pause" class="hud-icon-btn" type="button" aria-label="一時停止">❚❚</button>
+            <div class="hud-target">
+              <span id="hud-constellation-name" class="hud-const-name">オリオン座</span>
+              <span id="hud-constellation-en" class="hud-const-en">Orion</span>
+            </div>
+          </div>
+
+          <div class="hud-right">
+            <div class="hud-metric">
+              <span class="hud-metric-label">残り時間</span>
+              <strong id="hud-time" class="hud-metric-val">55s</strong>
+            </div>
+            <div class="hud-metric">
+              <span class="hud-metric-label">スコア</span>
+              <strong id="hud-score" class="hud-metric-val">0</strong>
+            </div>
+          </div>
+        </header>
+
+        <div class="hud-subrow">
+          <div id="hud-shields" class="hud-shields" aria-label="シールド残量"></div>
+          <div class="hud-status-chips">
+            <span id="hud-edges" class="hud-edges">星線 0 / 8</span>
+            <span id="hud-combo" class="hud-combo">×2 連鎖</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Non-intrusive astronomical fact toast banner -->
+      <div id="star-banner" class="star-banner" aria-live="polite">
+        <strong id="star-banner-title" class="star-banner-title"></strong>
+        <p id="star-banner-detail" class="star-banner-detail"></p>
+      </div>
+
+      <!-- Ergonomic touch controls hint & right-thumb action buttons -->
+      <div class="play-controls">
+        <div class="touch-move-hint" aria-hidden="true">画面ドラッグ / WASD で移動</div>
+
+        <div class="action-pads">
+          <button id="btn-pulse" class="action-pad action-pad-pulse is-ready" type="button" aria-label="天体パルス">
+            <svg class="pad-ring" viewBox="0 0 60 60" aria-hidden="true">
+              <circle class="pad-ring-bg" cx="30" cy="30" r="27" />
+              <circle id="pulse-ring-progress" class="pad-ring-fg" cx="30" cy="30" r="27" />
+            </svg>
+            <span class="pad-label">星波</span>
+            <span class="pad-key">E</span>
+          </button>
+
+          <button id="btn-dash" class="action-pad action-pad-dash is-ready" type="button" aria-label="閃光ダッシュ">
+            <svg class="pad-ring" viewBox="0 0 60 60" aria-hidden="true">
+              <circle class="pad-ring-bg" cx="30" cy="30" r="27" />
+              <circle id="dash-ring-progress" class="pad-ring-fg" cx="30" cy="30" r="27" />
+            </svg>
+            <span class="pad-label">閃光</span>
+            <span class="pad-key">SPACE</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= MODALS ================= -->
+    <!-- Pause Modal -->
+    <div id="modal-pause" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pause-heading">
+      <div class="modal-card modal-compact">
+        <p class="eyebrow">PAUSED</p>
+        <h2 id="pause-heading" class="modal-title">星旅を一時停止</h2>
+        <div class="modal-actions-stack">
+          <button id="btn-resume" class="btn-primary" type="button">再開する</button>
+          <button id="btn-restart" class="btn-secondary" type="button">最初からやり直す</button>
+          <button class="btn-ghost" data-nav="title" type="button">タイトルへ戻る</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Constellation Clear Lore Modal -->
+    <div id="modal-lore" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lore-title">
+      <div class="modal-card modal-lore">
+        <p class="eyebrow">CONSTELLATION IGNITED ・ 星座復元</p>
+        <h2 id="lore-title" class="modal-title">オリオン座</h2>
+        <p id="lore-sub" class="lore-sub"></p>
+
+        <div class="lore-section">
+          <h3>夜空での見つけ方</h3>
+          <p id="lore-tip"></p>
+        </div>
+
+        <div class="lore-section">
+          <h3>神話・豆知識</h3>
+          <p id="lore-myth"></p>
+        </div>
+
+        <div class="lore-section">
+          <h3>主な恒星</h3>
+          <div id="lore-stars" class="lore-stars"></div>
+        </div>
+
+        <div class="modal-actions-row">
+          <button id="btn-lore-next" class="btn-primary" type="button">次の星空へ進む</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stage Complete / Game Over Modal -->
+    <div id="modal-result" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="result-title">
+      <div class="modal-card modal-result">
+        <p id="result-eyebrow" class="eyebrow">VOYAGE COMPLETE</p>
+        <div class="result-head">
+          <div>
+            <h2 id="result-title" class="modal-title">星旅完了</h2>
+            <p id="result-reason" class="result-reason"></p>
+          </div>
+          <div id="result-rank" class="result-rank-circle">S</div>
+        </div>
+
+        <div id="result-stats" class="result-stats-grid"></div>
+
+        <div class="modal-actions-stack">
+          <button id="btn-result-retry" class="btn-primary" type="button">もう一度挑戦する</button>
+          <button id="btn-result-stages" class="btn-secondary" type="button">星域選択へ</button>
+          <button class="btn-ghost" data-nav="title" type="button">タイトルへ戻る</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
