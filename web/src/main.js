@@ -1,35 +1,65 @@
 /**
  * Application controller for 星繋ぎの天球 (Astroweaver).
- * Coordinates screens, persistence, HUD updates, Constellation Lore Cards,
- * and Android WebView back-button integration.
+ * Coordinates 6-language i18n, Country/Hemisphere Observatory switching,
+ * Constellations / Solar System / Deep-Sky gameplay, 3-tab Codex,
+ * localStorage persistence, and Android WebView back-button integration.
  */
 
-import { CONSTELLATIONS, getSeasonById } from './data/constellations.js';
+import { CONSTELLATIONS, CONSTELLATION_MAP } from './data/constellations.js';
+import {
+  getConstellationName,
+  getConstellationTip,
+  getConstellationMyth,
+  getStarName,
+  getStarFact,
+} from './data/constellationI18n.js';
+import { PLANETS, DEEP_SKY_OBJECTS, getDeepSkyName } from './data/cosmos.js';
+import { COUNTRIES, getCountryById, getVisibilityForCountry } from './i18n/countries.js';
+import { LANGUAGES, setLanguage, getLanguage, t, pickLoc } from './i18n/locales.js';
 import { audio, haptic } from './engine/audio.js';
 import { AstroweaverGame } from './engine/game.js';
 import { StarCodexUI } from './ui/codex.js';
+import { CosmosSelectUI } from './ui/cosmosSelect.js';
 import { StageSelectUI } from './ui/stageSelect.js';
 
-const STORAGE_KEY = 'astroweaver_save_v1';
+const STORAGE_KEY = 'astroweaver_save_v2';
+
+function detectInitialLang() {
+  const nav = (navigator.language || 'ja').toLowerCase();
+  if (nav.startsWith('ja')) return 'ja';
+  if (nav.startsWith('zh')) return 'zh';
+  if (nav.startsWith('ko')) return 'ko';
+  if (nav.startsWith('es')) return 'es';
+  if (nav.startsWith('fr')) return 'fr';
+  return 'en';
+}
 
 function loadProgress() {
+  const initLang = detectInitialLang();
+  const defaultCountry = initLang === 'ja' ? 'jp' : initLang === 'ko' ? 'kr' : initLang === 'es' ? 'cl' : 'us';
   const fallback = {
     constellations: {},
+    planets: {},
+    deepSky: {},
     seasonRanks: {},
     endlessBestScore: 0,
     endlessBestWaves: 0,
     difficulty: 'normal',
+    lang: initLang,
+    country: defaultCountry,
     bgm: true,
     sfx: true,
   };
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('astroweaver_save_v1');
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
     return {
       ...fallback,
       ...parsed,
       constellations: parsed.constellations || {},
+      planets: parsed.planets || {},
+      deepSky: parsed.deepSky || {},
       seasonRanks: parsed.seasonRanks || {},
     };
   } catch {
@@ -41,7 +71,7 @@ function saveProgress(data) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {
-    // Ignore private mode storage errors
+    // Ignore restricted storage environments
   }
 }
 
@@ -50,9 +80,10 @@ const RANK_ORDER = { S: 3, A: 2, B: 1 };
 class AstroweaverApp {
   constructor() {
     this.progress = loadProgress();
+    setLanguage(this.progress.lang);
     audio.setSettings({ bgm: this.progress.bgm, sfx: this.progress.sfx });
 
-    this.currentScreen = 'title'; // 'title' | 'stages' | 'codex' | 'howto' | 'play'
+    this.currentScreen = 'title'; // 'title' | 'stages' | 'cosmos' | 'codex' | 'howto' | 'play'
     this.bannerTimer = null;
 
     this.$ = {
@@ -60,13 +91,18 @@ class AstroweaverApp {
       screens: {
         title: document.getElementById('screen-title'),
         stages: document.getElementById('screen-stages'),
+        cosmos: document.getElementById('screen-cosmos'),
         codex: document.getElementById('screen-codex'),
         howto: document.getElementById('screen-howto'),
         play: document.getElementById('screen-play'),
       },
       titleStats: document.getElementById('title-stats'),
       stagesMount: document.getElementById('stages-mount'),
+      cosmosMount: document.getElementById('cosmos-mount'),
       codexMount: document.getElementById('codex-mount'),
+      btnOpenRegion: document.getElementById('btn-open-region'),
+      modalRegion: document.getElementById('modal-region'),
+      regionMount: document.getElementById('region-picker-mount'),
       hudName: document.getElementById('hud-constellation-name'),
       hudEn: document.getElementById('hud-constellation-en'),
       hudScore: document.getElementById('hud-score'),
@@ -88,6 +124,7 @@ class AstroweaverApp {
       loreSub: document.getElementById('lore-sub'),
       loreTip: document.getElementById('lore-tip'),
       loreMyth: document.getElementById('lore-myth'),
+      loreStarsSection: document.getElementById('lore-stars-section'),
       loreStars: document.getElementById('lore-stars'),
       loreNextBtn: document.getElementById('btn-lore-next'),
       resultEyebrow: document.getElementById('result-eyebrow'),
@@ -103,6 +140,11 @@ class AstroweaverApp {
       onHudUpdate: (hud) => this._updateHud(hud),
       onStarBanner: (banner) => this._showStarBanner(banner),
       onConstellationCleared: (info) => this._handleConstellationCleared(info),
+      onDeepSkyCleared: (info) => this._handleDeepSkyCleared(info),
+      onPlanetScanned: (planetId) => {
+        this.progress.planets[planetId] = (this.progress.planets[planetId] || 0) + 1;
+        saveProgress(this.progress);
+      },
       onStageComplete: (summary) => this._showResultModal(summary),
       onGameOver: (summary) => this._showResultModal(summary),
       onQuizResult: ({ constellationId, correct }) => {
@@ -117,6 +159,7 @@ class AstroweaverApp {
         this.$.modalPause.classList.toggle('is-open', isPaused);
       },
     });
+    this.game.setCountry(this.progress.country);
 
     this.stageSelectUI = new StageSelectUI(this.$.stagesMount, {
       getProgress: () => this.progress,
@@ -125,38 +168,74 @@ class AstroweaverApp {
         this.progress.difficulty = diff;
         saveProgress(this.progress);
       },
+      getCountry: () => getCountryById(this.progress.country),
+      onOpenRegionPicker: () => this._openRegionModal(),
       onStartChapter: (seasonId, difficulty, startIndex) => {
         this._enterGameplay(() => this.game.startCampaignChapter(seasonId, difficulty, startIndex));
       },
     });
 
+    this.cosmosSelectUI = new CosmosSelectUI(this.$.cosmosMount, {
+      getProgress: () => this.progress,
+      getCountry: () => getCountryById(this.progress.country),
+      onStartSolar: (course) => {
+        this._enterGameplay(() => this.game.startSolarSystem(course, this.progress.difficulty));
+      },
+      onStartDeepSky: (objectId) => {
+        this._enterGameplay(() => this.game.startDeepSky(objectId, this.progress.difficulty));
+      },
+    });
+
     this.codexUI = new StarCodexUI(this.$.codexMount, {
       getProgress: () => this.progress,
-      onPractice: (constellationId) => {
+      getCountry: () => getCountryById(this.progress.country),
+      onPracticeConstellation: (constellationId) => {
         this._enterGameplay(() => this.game.startPractice(constellationId, 'learning'));
+      },
+      onLaunchSolar: (course) => {
+        this._enterGameplay(() => this.game.startSolarSystem(course, this.progress.difficulty));
+      },
+      onLaunchDeepSky: (objectId) => {
+        this._enterGameplay(() => this.game.startDeepSky(objectId, this.progress.difficulty));
       },
     });
 
     this._bindGlobalEvents();
-    this._syncAudioButtons();
-    this._renderTitleStats();
+    this._applyTranslations();
     this.showScreen('title');
     this.game.startAttractMode();
     this.game.startLoop();
 
-    // Expose back button handler for Android WebView MainActivity
     window.handleAndroidBack = () => this._handleBackAction();
   }
 
   _bindGlobalEvents() {
     window.addEventListener('resize', () => this.game.resize());
 
-    // Title menu buttons
+    this.$.btnOpenRegion?.addEventListener('click', () => {
+      audio.init();
+      audio.playUiTap();
+      this._openRegionModal();
+    });
+
+    document.getElementById('btn-region-close')?.addEventListener('click', () => {
+      audio.init();
+      audio.playUiTap();
+      this.$.modalRegion.classList.remove('is-open');
+    });
+
     document.getElementById('btn-play-campaign')?.addEventListener('click', () => {
       audio.init();
       audio.playUiTap();
       this.stageSelectUI.render();
       this.showScreen('stages');
+    });
+
+    document.getElementById('btn-play-cosmos')?.addEventListener('click', () => {
+      audio.init();
+      audio.playUiTap();
+      this.cosmosSelectUI.render();
+      this.showScreen('cosmos');
     });
 
     document.getElementById('btn-play-endless')?.addEventListener('click', () => {
@@ -178,7 +257,6 @@ class AstroweaverApp {
       this.showScreen('howto');
     });
 
-    // Back buttons
     document.querySelectorAll('[data-nav="title"]').forEach((btn) => {
       btn.addEventListener('click', () => {
         audio.init();
@@ -190,7 +268,6 @@ class AstroweaverApp {
       });
     });
 
-    // Audio toggles
     this.$.btnBgm?.addEventListener('click', () => {
       audio.init();
       this.progress.bgm = !this.progress.bgm;
@@ -209,7 +286,6 @@ class AstroweaverApp {
       audio.playUiTap();
     });
 
-    // Gameplay HUD & touch action pads (use pointerdown for zero-latency action response)
     const bindActionPad = (el, fn) => {
       if (!el) return;
       el.addEventListener('pointerdown', (e) => {
@@ -234,7 +310,6 @@ class AstroweaverApp {
       this.game.togglePause();
     });
 
-    // Pause modal
     document.getElementById('btn-resume')?.addEventListener('click', () => {
       audio.init();
       audio.playUiTap();
@@ -248,7 +323,6 @@ class AstroweaverApp {
       this._restartCurrentMode();
     });
 
-    // Lore clear card next button
     this.$.loreNextBtn?.addEventListener('click', () => {
       audio.init();
       audio.playUiTap();
@@ -256,7 +330,6 @@ class AstroweaverApp {
       this.game.continueToNextWave();
     });
 
-    // Result modal actions
     document.getElementById('btn-result-retry')?.addEventListener('click', () => {
       audio.init();
       audio.playUiTap();
@@ -268,10 +341,101 @@ class AstroweaverApp {
       audio.init();
       audio.playUiTap();
       this._closeAllModals();
-      this.stageSelectUI.render();
-      this.showScreen('stages');
+      if (this.game.mode === 'solar_system' || this.game.mode === 'deep_sky') {
+        this.cosmosSelectUI.render();
+        this.showScreen('cosmos');
+      } else {
+        this.stageSelectUI.render();
+        this.showScreen('stages');
+      }
       this.game.startAttractMode();
     });
+  }
+
+  _openRegionModal() {
+    this._renderRegionModal();
+    this.$.modalRegion.classList.add('is-open');
+  }
+
+  _renderRegionModal() {
+    const lang = getLanguage();
+    const curCountry = getCountryById(this.progress.country);
+
+    this.$.regionMount.innerHTML = `
+      <div class="region-section">
+        <h3>${t('modalRegionLangHeading')}</h3>
+        <div class="lang-chip-grid">
+          ${LANGUAGES.map(
+            (l) => `
+              <button class="region-chip ${l.id === lang ? 'is-active' : ''}" data-pick-lang="${l.id}" type="button">
+                ${l.label}
+              </button>
+            `
+          ).join('')}
+        </div>
+      </div>
+
+      <div class="region-section">
+        <h3>${t('modalRegionCountryHeading')}</h3>
+        <div class="country-grid">
+          ${COUNTRIES.map(
+            (c) => `
+              <button class="country-card-btn ${c.id === curCountry.id ? 'is-active' : ''}" data-pick-country="${c.id}" type="button">
+                <span class="country-flag">${c.flag}</span>
+                <span class="country-label">${pickLoc(c.names)}</span>
+              </button>
+            `
+          ).join('')}
+        </div>
+        <p class="country-live-note">${pickLoc(curCountry.skyNote)}</p>
+      </div>
+    `;
+
+    this.$.regionMount.querySelectorAll('[data-pick-lang]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        audio.init();
+        audio.playUiTap();
+        this.progress.lang = btn.dataset.pickLang;
+        setLanguage(this.progress.lang);
+        saveProgress(this.progress);
+        this._applyTranslations();
+        this._renderRegionModal();
+      });
+    });
+
+    this.$.regionMount.querySelectorAll('[data-pick-country]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        audio.init();
+        audio.playUiTap();
+        this.progress.country = btn.dataset.pickCountry;
+        saveProgress(this.progress);
+        this.game.setCountry(this.progress.country);
+        this._applyTranslations();
+        this._renderRegionModal();
+      });
+    });
+  }
+
+  _applyTranslations() {
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const key = el.dataset.i18n;
+      const val = t(key);
+      if (typeof val === 'string') el.textContent = val;
+    });
+
+    const country = getCountryById(this.progress.country);
+    const langObj = LANGUAGES.find((l) => l.id === getLanguage()) || LANGUAGES[0];
+    if (this.$.btnOpenRegion) {
+      this.$.btnOpenRegion.textContent = `${country.flag} ${pickLoc(country.shortNames)} · ${langObj.short}`;
+    }
+
+    document.title = `${t('appTitle')} — Astroweaver`;
+    this._syncAudioButtons();
+    this._renderTitleStats();
+
+    if (this.currentScreen === 'stages') this.stageSelectUI.render();
+    if (this.currentScreen === 'cosmos') this.cosmosSelectUI.render();
+    if (this.currentScreen === 'codex') this.codexUI.render();
   }
 
   _enterGameplay(startFn) {
@@ -288,6 +452,10 @@ class AstroweaverApp {
       this.game.startEndless(this.game.difficulty);
     } else if (this.game.mode === 'practice' && this.game.constellation) {
       this.game.startPractice(this.game.constellation.id, this.game.difficulty);
+    } else if (this.game.mode === 'solar_system') {
+      this.game.startSolarSystem(this.game.solarCourse, this.game.difficulty);
+    } else if (this.game.mode === 'deep_sky') {
+      this.game.startDeepSky(this.game.queue.length === 1 ? this.game.queue[0] : null, this.game.difficulty);
     }
   }
 
@@ -295,6 +463,7 @@ class AstroweaverApp {
     this.$.modalPause.classList.remove('is-open');
     this.$.modalLore.classList.remove('is-open');
     this.$.modalResult.classList.remove('is-open');
+    this.$.modalRegion.classList.remove('is-open');
   }
 
   showScreen(name) {
@@ -306,6 +475,11 @@ class AstroweaverApp {
   }
 
   _handleBackAction() {
+    if (this.$.modalRegion.classList.contains('is-open')) {
+      this.$.modalRegion.classList.remove('is-open');
+      return true;
+    }
+
     if (this.currentScreen === 'play') {
       if (this.$.modalLore.classList.contains('is-open')) {
         this.$.modalLore.classList.remove('is-open');
@@ -329,31 +503,41 @@ class AstroweaverApp {
       return true;
     }
 
-    return false; // Let Android exit app on Title screen
+    return false;
   }
 
   _syncAudioButtons() {
     if (this.$.btnBgm) {
-      this.$.btnBgm.textContent = `BGM: ${this.progress.bgm ? 'ON' : 'OFF'}`;
+      this.$.btnBgm.textContent = `${t('bgmLabel')}: ${this.progress.bgm ? 'ON' : 'OFF'}`;
       this.$.btnBgm.classList.toggle('is-off', !this.progress.bgm);
     }
     if (this.$.btnSfx) {
-      this.$.btnSfx.textContent = `効果音: ${this.progress.sfx ? 'ON' : 'OFF'}`;
+      this.$.btnSfx.textContent = `${t('sfxLabel')}: ${this.progress.sfx ? 'ON' : 'OFF'}`;
       this.$.btnSfx.classList.toggle('is-off', !this.progress.sfx);
     }
   }
 
   _renderTitleStats() {
-    const cleared = CONSTELLATIONS.filter((c) => (this.progress.constellations[c.id]?.clears || 0) > 0).length;
+    const clearedConst = CONSTELLATIONS.filter((c) => (this.progress.constellations[c.id]?.clears || 0) > 0).length;
+    const clearedCosmos =
+      PLANETS.filter((p) => (this.progress.planets[p.id] || 0) > 0).length +
+      DEEP_SKY_OBJECTS.filter((d) => (this.progress.deepSky[d.id] || 0) > 0).length;
+    const totalCosmos = PLANETS.length + DEEP_SKY_OBJECTS.length;
+
     if (this.$.titleStats) {
       this.$.titleStats.innerHTML = `
         <div class="stat-item">
-          <span class="stat-label">復元した星座</span>
-          <strong class="stat-val">${cleared} / ${CONSTELLATIONS.length}</strong>
+          <span class="stat-label">${t('statConstellations')}</span>
+          <strong class="stat-val">${clearedConst} / ${CONSTELLATIONS.length}</strong>
         </div>
         <div class="stat-divider"></div>
         <div class="stat-item">
-          <span class="stat-label">サバイバル最高点</span>
+          <span class="stat-label">${t('statCosmos')}</span>
+          <strong class="stat-val">${clearedCosmos} / ${totalCosmos}</strong>
+        </div>
+        <div class="stat-divider"></div>
+        <div class="stat-item">
+          <span class="stat-label">${t('statBestScore')}</span>
           <strong class="stat-val">${this.progress.endlessBestScore.toLocaleString()}</strong>
         </div>
       `;
@@ -366,28 +550,21 @@ class AstroweaverApp {
     this.$.hudScore.textContent = hud.score.toLocaleString();
     this.$.hudTime.textContent = `${Math.ceil(hud.timeLeft)}s`;
     this.$.hudTime.classList.toggle('is-urgent', hud.timeLeft <= 10);
-
-    if (hud.phase === 'quiz') {
-      this.$.hudEdges.textContent = 'ゲートへ突入！';
-    } else {
-      this.$.hudEdges.textContent = `星線 ${hud.edgesDone} / ${hud.edgesTotal}`;
-    }
+    this.$.hudEdges.textContent = hud.progressText || '';
 
     if (hud.combo > 1) {
-      this.$.hudCombo.textContent = `×${hud.combo} 連鎖`;
+      this.$.hudCombo.textContent = t('hudCombo', { n: hud.combo });
       this.$.hudCombo.classList.add('is-visible');
     } else {
       this.$.hudCombo.classList.remove('is-visible');
     }
 
-    // Shield pips
     let shieldsHtml = '';
     for (let i = 0; i < hud.maxHp; i++) {
       shieldsHtml += `<span class="shield-pip ${i < hud.hp ? 'is-full' : ''}"></span>`;
     }
     this.$.hudShields.innerHTML = shieldsHtml;
 
-    // SVG circular cooldown gauges (circumference for r=27 is ~169.6)
     const C = 169.6;
     if (this.$.dashRing) {
       const r = Math.max(0, Math.min(1, hud.dashRatio));
@@ -410,53 +587,69 @@ class AstroweaverApp {
     if (this.bannerTimer) clearTimeout(this.bannerTimer);
     this.bannerTimer = setTimeout(() => {
       this.$.starBanner.classList.remove('is-visible');
-    }, 3600);
+    }, 3800);
   }
 
   _handleConstellationCleared({ constellation, isLastStage, mode }) {
-    // Save mastery increment
     const entry = this.progress.constellations[constellation.id] || { clears: 0, quizCorrect: 0 };
     entry.clears += 1;
     this.progress.constellations[constellation.id] = entry;
     saveProgress(this.progress);
 
-    const season = getSeasonById(constellation.season);
-    this.$.loreTitle.textContent = constellation.nameJa;
-    this.$.loreSub.textContent = `${constellation.nameEn} ・ ${season.nameJa} ・ 主星: ${constellation.brightestStar}`;
-    this.$.loreTip.textContent = constellation.findingTip;
-    this.$.loreMyth.textContent = constellation.mythology;
+    const country = getCountryById(this.progress.country);
+    this.$.loreTitle.textContent = getConstellationName(constellation);
+    this.$.loreSub.textContent = `${constellation.nameEn} · ${t(`seasons.${constellation.season}.name`)} · ${constellation.brightestStar}`;
+    this.$.loreTip.textContent = getConstellationTip(constellation, undefined, country);
+    this.$.loreMyth.textContent = getConstellationMyth(constellation);
 
     const notableStars = constellation.stars.filter((s) => s.notable).slice(0, 4);
+    this.$.loreStarsSection.style.display = 'block';
     this.$.loreStars.innerHTML = notableStars
       .map(
         (s) => `
           <div class="lore-star-row">
-            <strong>${s.nameJa}</strong>
-            <span>${s.bayer}星 / ${s.mag.toFixed(1)}等 — ${s.fact}</span>
+            <strong>${getStarName(s)}</strong>
+            <span>${s.bayer} / mag ${s.mag.toFixed(1)} — ${getStarFact(s)}</span>
           </div>
         `
       )
       .join('');
 
-    this.$.loreNextBtn.textContent =
-      mode === 'practice'
-        ? '練習結果をみる'
-        : isLastStage
-          ? '星域クリア結果をみる'
-          : '次の星空へ進む';
+    this.$.loreNextBtn.textContent = mode === 'practice' || isLastStage ? t('loreFinish') : t('loreNext');
+    this.$.modalLore.classList.add('is-open');
+    haptic(20);
+  }
 
+  _handleDeepSkyCleared({ deepSky, isLastStage }) {
+    this.progress.deepSky[deepSky.id] = (this.progress.deepSky[deepSky.id] || 0) + 1;
+    saveProgress(this.progress);
+
+    const country = getCountryById(this.progress.country);
+    const vis = getVisibilityForCountry(deepSky.dec, country);
+    const visLabel = t(vis.status === 'prime' ? 'visPrime' : vis.status === 'low' ? 'visLow' : 'visHidden');
+    const hostConst = CONSTELLATION_MAP[deepSky.hostConstId];
+
+    this.$.loreTitle.textContent = getDeepSkyName(deepSky);
+    this.$.loreSub.textContent = `${deepSky.messier} · ${pickLoc(deepSky.category)} · ${deepSky.distance}`;
+    this.$.loreTip.textContent = pickLoc(deepSky.findingTip);
+    this.$.loreMyth.textContent = pickLoc(deepSky.summary);
+
+    this.$.loreStarsSection.style.display = 'block';
+    this.$.loreStars.innerHTML = `
+      <div class="lore-star-row">
+        <strong>${t('codexVisibilityFrom', { country: `${country.flag} ${pickLoc(country.shortNames)}` })}</strong>
+        <span>${visLabel} ${vis.maxAlt > 0 ? `(${vis.maxAlt}°)` : ''} · ${t('codexHostConst')}: ${hostConst ? getConstellationName(hostConst) : '—'}</span>
+      </div>
+    `;
+
+    this.$.loreNextBtn.textContent = isLastStage ? t('loreFinish') : t('loreNext');
     this.$.modalLore.classList.add('is-open');
     haptic(20);
   }
 
   _showResultModal(summary) {
-    if (summary.mode === 'endless') {
-      if (summary.score > this.progress.endlessBestScore) {
-        this.progress.endlessBestScore = summary.score;
-      }
-      if (summary.wavesCleared > this.progress.endlessBestWaves) {
-        this.progress.endlessBestWaves = summary.wavesCleared;
-      }
+    if (summary.score > this.progress.endlessBestScore) {
+      this.progress.endlessBestScore = summary.score;
       saveProgress(this.progress);
     }
 
@@ -468,25 +661,18 @@ class AstroweaverApp {
       }
     }
 
-    const season = getSeasonById(summary.seasonId);
-    this.$.resultEyebrow.textContent = summary.victory ? 'CONSTELLATION RESTORED' : 'STARLIGHT FADED';
-    this.$.resultTitle.textContent = summary.victory
-      ? summary.mode === 'campaign'
-        ? `${season.nameJa} 制覇！`
-        : '星座復元 完了！'
-      : '星旅の記録';
-    this.$.resultReason.textContent = summary.victory
-      ? '夜空に美しい星座の輝きが戻りました。図鑑で詳細も復習できます。'
-      : summary.reason || '再び星々の光をつなぎましょう。';
+    this.$.resultEyebrow.textContent = summary.victory ? 'VOYAGE COMPLETE' : 'STARLIGHT FADED';
+    this.$.resultTitle.textContent = summary.victory ? t('resultWinTitle') : t('resultLoseTitle');
+    this.$.resultReason.textContent = summary.victory ? t('resultWinSub') : (summary.reason || '');
 
     this.$.resultRank.textContent = summary.victory ? summary.rank : '—';
     this.$.resultRank.className = `result-rank-circle ${summary.victory ? `rank-${summary.rank.toLowerCase()}` : ''}`;
 
     this.$.resultStats.innerHTML = `
-      <div class="result-stat"><span>スコア</span><strong>${summary.score.toLocaleString()}</strong></div>
-      <div class="result-stat"><span>復元した星座</span><strong>${summary.wavesCleared}</strong></div>
-      <div class="result-stat"><span>最大連鎖</span><strong>×${summary.maxCombo}</strong></div>
-      <div class="result-stat"><span>星線斬り撃破</span><strong>${summary.starlightCuts}</strong></div>
+      <div class="result-stat"><span>${t('resultScore')}</span><strong>${summary.score.toLocaleString()}</strong></div>
+      <div class="result-stat"><span>${t('resultCleared')}</span><strong>${summary.wavesCleared}</strong></div>
+      <div class="result-stat"><span>${t('resultCombo')}</span><strong>×${summary.maxCombo}</strong></div>
+      <div class="result-stat"><span>${t('resultCuts')}</span><strong>${summary.starlightCuts}</strong></div>
     `;
 
     this.$.modalResult.classList.add('is-open');

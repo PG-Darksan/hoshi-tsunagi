@@ -1,7 +1,10 @@
 /**
  * Core 60fps Canvas Action Engine for 星繋ぎの天球 (Astroweaver).
- * Combines tactile comet flight, invincible Star Dash, Astra Pulse,
- * Star-Tether weaving, Starlight Cut enemy slicing, and Action Star Quiz Gates.
+ * Supports:
+ * 1. Global Constellation Weaving (with real Southern Hemisphere 180° inversion & country awareness)
+ * 2. Solar System Orbit Action (8 orbiting planets + solar flares + planetary quiz flight)
+ * 3. Deep-Sky Galaxies & Nebulae Liberation (8 iconic galaxies/nebulae rendered live & revealed node-by-node)
+ * 4. Action Star Quiz Gates, Star Dash, Astra Pulse, & Starlight Cut enemy slicing
  */
 
 import {
@@ -9,8 +12,25 @@ import {
   STANDARD_CONSTELLATIONS,
   SPECTRAL_COLORS,
   getSeasonById,
+  getSpectralLabel,
 } from '../data/constellations.js';
+import {
+  getConstellationName,
+  getConstellationQuizHint,
+  getStarName,
+  getStarFact,
+} from '../data/constellationI18n.js';
+import {
+  PLANETS,
+  DEEP_SKY_OBJECTS,
+  DEEP_SKY_MAP,
+  getPlanetName,
+  getDeepSkyName,
+} from '../data/cosmos.js';
+import { getCountryById, shouldInvertSky } from '../i18n/countries.js';
+import { t, pickLoc } from '../i18n/locales.js';
 import { audio, haptic } from './audio.js';
+import { drawSun, drawPlanet, drawDeepSkyObject } from './cosmicRenderer.js';
 import { InputController } from './input.js';
 import { SkyBackdrop, ParticleSystem } from './particles.js';
 
@@ -37,7 +57,7 @@ export class AstroweaverGame {
   constructor(canvas, callbacks) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
-    this.callbacks = callbacks; // { onHudUpdate, onStarBanner, onStageComplete, onGameOver, onQuizResult, onPauseToggle }
+    this.callbacks = callbacks;
 
     this.backdrop = new SkyBackdrop();
     this.particles = new ParticleSystem();
@@ -52,10 +72,17 @@ export class AstroweaverGame {
     this.dpr = 1;
     this.arena = { x: 40, y: 100, w: 300, h: 300 };
 
-    // Engine state
-    this.mode = 'attract'; // 'attract' | 'campaign' | 'endless' | 'practice'
-    this.phase = 'attract'; // 'attract' | 'playing' | 'celebrate' | 'quiz' | 'quiz_reveal' | 'paused' | 'gameover' | 'complete'
-    this.difficulty = 'normal'; // 'learning' | 'normal' | 'master'
+    // Country & sky orientation
+    this.country = getCountryById('jp');
+    this.isSkyInverted = false;
+    this.starScale = 1.0;
+
+    // Engine mode & phase
+    // mode: 'attract' | 'campaign' | 'endless' | 'practice' | 'solar_system' | 'deep_sky'
+    // phase: 'attract' | 'playing' | 'celebrate' | 'quiz' | 'planet_quiz' | 'quiz_reveal' | 'paused' | 'gameover' | 'complete'
+    this.mode = 'attract';
+    this.phase = 'attract';
+    this.difficulty = 'normal';
     this.running = false;
     this.lastTime = 0;
     this.time = 0;
@@ -63,17 +90,25 @@ export class AstroweaverGame {
     this.shakeTime = 0;
     this.shakeMag = 0;
 
-    // Showcase state for title screen
-    this.attractList = ['orion', 'cygnus', 'ursa_major', 'scorpius', 'cassiopeia', 'leo'];
+    // Attract showcase
+    this.attractList = ['orion', 'cygnus', 'crux', 'ursa_major', 'scorpius', 'cassiopeia'];
     this.attractIdx = 0;
     this.attractTimer = 0;
 
-    // Campaign / Endless run state
+    // Run state
     this.queue = [];
     this.queueIndex = 0;
     this.waveCount = 0;
     this.seasonId = 'winter';
     this.constellation = null;
+    this.deepSkyTarget = null;
+    this.solarCourse = 'full';
+    this.solarPlanets = []; // runtime orbiting planets
+    this.solarNextIdx = 0;
+    this.solarLinks = []; // [{ fromIdx, toIdx }]
+    this.solarFlare = null; // { r, maxR, hit }
+    this.solarFlareTimer = 6.5;
+
     this.score = 0;
     this.combo = 0;
     this.comboTimer = 0;
@@ -84,7 +119,7 @@ export class AstroweaverGame {
     this.timeLimit = 60;
     this.guideRevealTimer = 0;
     this.celebrateTimer = 0;
-    this.pulseWave = null; // { x, y, r, maxR }
+    this.pulseWave = null;
     this.clearedInRun = [];
 
     // Player comet
@@ -108,7 +143,7 @@ export class AstroweaverGame {
       trail: [],
     };
 
-    // Active sky entities
+    // Sky entities
     this.stars = [];
     this.edges = [];
     this.decoyStars = [];
@@ -119,13 +154,30 @@ export class AstroweaverGame {
     this.chaserTimer = 5.0;
     this.cloudTimer = 8.0;
 
-    // Quiz Gate state
+    // Quiz state
     this.quiz = null;
+    this.planetQuiz = null;
     this.quizRevealTimer = 0;
 
     this._hudAccum = 0;
     this._loop = this._loop.bind(this);
     this.resize();
+  }
+
+  setCountry(countryId) {
+    this.country = getCountryById(countryId);
+    if (this.phase === 'attract') {
+      // Feature Southern Cross first when Southern Hemisphere country is selected!
+      this.attractList =
+        this.country.hemisphere === 'south'
+          ? ['crux', 'orion', 'centaurus', 'scorpius', 'carina']
+          : ['orion', 'cygnus', 'ursa_major', 'scorpius', 'cassiopeia', 'crux'];
+      this.attractIdx = 0;
+      this._loadAttractConstellation();
+    } else if (this.constellation && (this.mode === 'campaign' || this.mode === 'endless' || this.mode === 'practice')) {
+      this.isSkyInverted = shouldInvertSky(this.constellation, this.country);
+      this._repositionConstellation();
+    }
   }
 
   resize() {
@@ -142,7 +194,6 @@ export class AstroweaverGame {
     this.canvas.style.height = `${this.height}px`;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-    // Safe arena geometry keeping constellation proportions intact in portrait & landscape
     const isPortrait = this.height >= this.width;
     const topPad = isPortrait ? 148 : 98;
     const bottomPad = isPortrait ? 136 : 86;
@@ -164,6 +215,7 @@ export class AstroweaverGame {
     this.backdrop.resize(this.width, this.height);
     this._repositionConstellation();
     this._repositionQuizGates();
+    this._updateSolarPositions(0);
   }
 
   startLoop() {
@@ -176,6 +228,8 @@ export class AstroweaverGame {
   startAttractMode() {
     this.mode = 'attract';
     this.phase = 'attract';
+    this.deepSkyTarget = null;
+    this.solarPlanets = [];
     this.input.setEnabled(false);
     this.enemies = [];
     this.voidClouds = [];
@@ -188,8 +242,8 @@ export class AstroweaverGame {
     const cid = this.attractList[this.attractIdx % this.attractList.length];
     this.constellation = CONSTELLATION_MAP[cid];
     this.seasonId = this.constellation.season;
-    this._buildSkyStars(this.constellation, false);
-    // Mark all edges completed in attract mode for scenic glow
+    this.isSkyInverted = shouldInvertSky(this.constellation, this.country);
+    this._buildSkyStars(this.constellation, false, 1.0);
     this.edges.forEach((e) => {
       e.completed = true;
       e.animT = 1;
@@ -199,11 +253,15 @@ export class AstroweaverGame {
     });
   }
 
+  // ======================== MODE LAUNCHERS ========================
+
   startCampaignChapter(seasonId, difficulty = 'normal', startIndex = 0) {
     const season = getSeasonById(seasonId);
     this.mode = 'campaign';
     this.difficulty = difficulty;
     this.seasonId = seasonId;
+    this.deepSkyTarget = null;
+    this.solarPlanets = [];
     this.queue = [...season.constellationIds, season.finaleId];
     this.queueIndex = clamp(startIndex, 0, this.queue.length - 1);
     this._resetRunStats();
@@ -216,6 +274,8 @@ export class AstroweaverGame {
     this.mode = 'practice';
     this.difficulty = difficulty;
     this.seasonId = c.season;
+    this.deepSkyTarget = null;
+    this.solarPlanets = [];
     this.queue = [constellationId];
     this.queueIndex = 0;
     this._resetRunStats();
@@ -225,13 +285,41 @@ export class AstroweaverGame {
   startEndless(difficulty = 'normal') {
     this.mode = 'endless';
     this.difficulty = difficulty;
+    this.deepSkyTarget = null;
+    this.solarPlanets = [];
     this.queue = this._shuffledConstellationIds();
     this.queueIndex = 0;
     this._resetRunStats();
     this._loadStage(this.queue[0]);
   }
 
+  startSolarSystem(course = 'full', difficulty = 'normal') {
+    this.mode = 'solar_system';
+    this.solarCourse = course;
+    this.difficulty = difficulty;
+    this.seasonId = 'autumn';
+    this.constellation = null;
+    this.deepSkyTarget = null;
+    this.stars = [];
+    this.edges = [];
+    this.decoyStars = [];
+    this._resetRunStats();
+    this._loadSolarSystemStage(course);
+  }
+
+  startDeepSky(objectId = null, difficulty = 'normal') {
+    this.mode = 'deep_sky';
+    this.difficulty = difficulty;
+    this.constellation = null;
+    this.solarPlanets = [];
+    this.queue = objectId ? [objectId] : DEEP_SKY_OBJECTS.map((d) => d.id);
+    this.queueIndex = 0;
+    this._resetRunStats();
+    this._loadDeepSkyStage(this.queue[0]);
+  }
+
   _shuffledConstellationIds() {
+    // Prioritize constellations visible in the player's selected country first!
     const ids = STANDARD_CONSTELLATIONS.map((c) => c.id);
     for (let i = ids.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -256,11 +344,15 @@ export class AstroweaverGame {
     this.player.trail = [];
   }
 
+  // ======================== STAGE LOADERS ========================
+
   _loadStage(constellationId) {
     const c = CONSTELLATION_MAP[constellationId];
     if (!c) return;
     this.constellation = c;
+    this.deepSkyTarget = null;
     this.seasonId = c.season;
+    this.isSkyInverted = shouldInvertSky(c, this.country);
     this.phase = 'playing';
     this.input.setEnabled(true);
     this.input.reset();
@@ -277,52 +369,199 @@ export class AstroweaverGame {
     this.timeLimit = c.timeLimit + diffTimeBonus;
     this.timeLeft = this.timeLimit;
 
-    this._buildSkyStars(c, this.difficulty === 'master');
-
-    // Place player comet cleanly near center-bottom
-    this.player.x = this.width * 0.5;
-    this.player.y = this.arena.y + this.arena.h * 0.88;
-    this.player.vx = 0;
-    this.player.vy = 0;
-    this.player.dashTimer = 0;
-    this.player.trail = [];
-    this.player.invuln = 1.1;
+    this._buildSkyStars(c, this.difficulty === 'master', 1.0);
+    this._resetPlayerSpawn();
 
     this.spawnTimer = this.difficulty === 'learning' ? 2.4 : 1.5;
     this.chaserTimer = this.difficulty === 'learning' ? 99 : 6.0;
     this.cloudTimer = this.difficulty === 'master' || c.category === 'finale' ? 7.5 : 14.0;
 
-    this.particles.ring(this.player.x, this.player.y, {
-      maxRadius: 95,
-      color: '#E8C476',
-      duration: 0.6,
-    });
-
+    const invNote = this.isSkyInverted ? ` ・ ${t('southFlipNotice')}` : '';
     this.callbacks.onStarBanner?.({
-      title: `${c.nameJa}（${c.nameEn}）`,
-      detail: c.category === 'finale'
-        ? `季節の大星群フィナーレ — ${c.brightestStar}`
-        : `${getSeasonById(c.season).nameJa} ・ 主星: ${c.brightestStar}`,
+      title: `${getConstellationName(c)}（${c.nameEn}）`,
+      detail: `${t(`seasons.${c.season}.name`)} ・ ${c.brightestStar}${invNote}`,
       accent: getSeasonById(c.season).accent,
     });
 
     this._emitHud(true);
   }
 
+  _loadSolarSystemStage(course) {
+    this.phase = 'playing';
+    this.input.setEnabled(true);
+    this.input.reset();
+    this.waveCount += 1;
+    this.enemies = [];
+    this.voidClouds = [];
+    this.particles.clear();
+    this.pulseWave = null;
+    this.solarLinks = [];
+    this.solarNextIdx = 0;
+    this.solarFlare = null;
+    this.solarFlareTimer = 6.0;
+    this.planetQuiz = null;
+
+    const chosen =
+      course === 'inner'
+        ? PLANETS.filter((p) => p.zone === 'inner')
+        : course === 'outer'
+          ? PLANETS.filter((p) => p.zone === 'outer')
+          : PLANETS;
+
+    const count = chosen.length;
+    this.solarPlanets = chosen.map((p, idx) => {
+      // Spread orbital rings cleanly across [0.24 .. 0.96] of arena radius
+      const ringFrac = count <= 4 ? 0.30 + (idx / Math.max(1, count - 1)) * 0.64 : 0.22 + (idx / (count - 1)) * 0.74;
+      const startAngle = -Math.PI * 0.5 + idx * 1.45 + 0.35;
+      return {
+        ...p,
+        ringFrac,
+        angle: startAngle,
+        angularVel: p.orbitSpeed * (course === 'full' ? 0.55 : 0.72),
+        sx: 0,
+        sy: 0,
+        scanned: false,
+      };
+    });
+
+    this.timeLimit = course === 'full' ? 88 : 58;
+    this.timeLeft = this.timeLimit;
+    this._updateSolarPositions(0);
+
+    // Spawn player at bottom edge outside the Sun
+    this.player.x = this.width * 0.5;
+    this.player.y = this.arena.y + this.arena.h * 0.94;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.dashTimer = 0;
+    this.player.trail = [];
+    this.player.invuln = 1.2;
+
+    this.spawnTimer = 1.7;
+    this.chaserTimer = 9.0;
+
+    const first = this.solarPlanets[0];
+    this.callbacks.onStarBanner?.({
+      title: t('cosmosPlanetCardTitle'),
+      detail: t('toastPlanetTarget', { name: getPlanetName(first), idx: 1, total: this.solarPlanets.length }),
+      accent: '#E8C476',
+    });
+
+    this._emitHud(true);
+  }
+
+  _loadDeepSkyStage(objectId) {
+    const obj = DEEP_SKY_MAP[objectId];
+    if (!obj) return;
+    this.deepSkyTarget = obj;
+    this.constellation = null;
+    this.seasonId = obj.dec < -35 ? 'southern' : 'summer';
+    this.isSkyInverted = false;
+    this.phase = 'playing';
+    this.input.setEnabled(true);
+    this.input.reset();
+
+    this.waveCount += 1;
+    this.anchorIndex = null;
+    this.enemies = [];
+    this.voidClouds = [];
+    this.decoyStars = [];
+    this.particles.clear();
+    this.pulseWave = null;
+    this.guideRevealTimer = 999;
+
+    this.timeLimit = obj.timeLimit + (this.difficulty === 'learning' ? 14 : 0);
+    this.timeLeft = this.timeLimit;
+
+    // Build geometric Resonance Beacon Nodes orbiting the galaxy/nebula perimeter
+    const n = obj.nodeCount || 6;
+    const nodeStars = [];
+    const nodeEdges = [];
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + (Math.PI * 2 * i) / n;
+      const rad = i % 2 === 0 ? 0.38 : 0.33;
+      nodeStars.push({
+        id: `node_${i}`,
+        nameJa: `共鳴点 ${i + 1}`,
+        nameEn: `Beacon ${i + 1}`,
+        bayer: obj.messier,
+        mag: 1.4,
+        spectral: i % 2 === 0 ? 'B' : 'F',
+        x: 0.5 + Math.cos(a) * rad,
+        y: 0.5 + Math.sin(a) * rad,
+        notable: false,
+        fact: pickLoc(obj.summary),
+        factEn: obj.summary.en,
+      });
+      nodeEdges.push([i, (i + 1) % n]);
+    }
+    // Add 1 cross-core resonance beam to reveal the heart!
+    nodeEdges.push([0, Math.floor(n / 2)]);
+
+    const cx = this.arena.x + this.arena.w * 0.5;
+    const cy = this.arena.y + this.arena.h * 0.5;
+    this.starScale = 1.0;
+    this.stars = nodeStars.map((s, idx) => ({
+      ...s,
+      index: idx,
+      sx: cx + (s.x - 0.5) * this.arena.w,
+      sy: cy + (s.y - 0.5) * this.arena.h,
+      ignited: false,
+      visitedFact: true,
+      pulsePhase: idx * 0.9,
+      radius: 7.4,
+    }));
+    this.edges = nodeEdges.map(([a, b]) => ({ a, b, completed: false, animT: 0 }));
+
+    this._resetPlayerSpawn();
+    this.spawnTimer = 1.5;
+    this.chaserTimer = 5.5;
+    this.cloudTimer = 8.0;
+
+    this.callbacks.onStarBanner?.({
+      title: `${getDeepSkyName(obj)}`,
+      detail: `${pickLoc(obj.category)} ・ ${obj.distance}`,
+      accent: obj.accent,
+    });
+
+    this._emitHud(true);
+  }
+
+  _resetPlayerSpawn() {
+    this.player.x = this.width * 0.5;
+    this.player.y = this.arena.y + this.arena.h * 0.9;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.dashTimer = 0;
+    this.player.trail = [];
+    this.player.invuln = 1.1;
+    this.particles.ring(this.player.x, this.player.y, {
+      maxRadius: 90,
+      color: '#E8C476',
+      duration: 0.55,
+    });
+  }
+
   _buildSkyStars(c, withDecoys, scale = 1.0) {
     this.starScale = scale;
     const cx = this.arena.x + this.arena.w * 0.5;
     const cy = this.arena.y + this.arena.h * 0.5;
-    this.stars = c.stars.map((s, idx) => ({
-      ...s,
-      index: idx,
-      sx: cx + (s.x - 0.5) * this.arena.w * scale,
-      sy: cy + (s.y - 0.5) * this.arena.h * scale,
-      ignited: false,
-      visitedFact: false,
-      pulsePhase: Math.random() * Math.PI * 2,
-      radius: this._starRadiusFromMag(s.mag),
-    }));
+    const inv = this.isSkyInverted;
+
+    this.stars = c.stars.map((s, idx) => {
+      const nx = inv ? 1 - s.x : s.x;
+      const ny = inv ? 1 - s.y : s.y;
+      return {
+        ...s,
+        index: idx,
+        sx: cx + (nx - 0.5) * this.arena.w * scale,
+        sy: cy + (ny - 0.5) * this.arena.h * scale,
+        ignited: false,
+        visitedFact: false,
+        pulsePhase: Math.random() * Math.PI * 2,
+        radius: this._starRadiusFromMag(s.mag),
+      };
+    });
 
     this.edges = c.edges.map(([a, b]) => ({
       a,
@@ -364,13 +603,31 @@ export class AstroweaverGame {
     const scale = this.starScale || 1.0;
     const cx = this.arena.x + this.arena.w * 0.5;
     const cy = this.arena.y + this.arena.h * 0.5;
+    const inv = this.mode !== 'deep_sky' && this.isSkyInverted;
+
     for (const s of this.stars) {
-      s.sx = cx + (s.x - 0.5) * this.arena.w * scale;
-      s.sy = cy + (s.y - 0.5) * this.arena.h * scale;
+      const nx = inv ? 1 - s.x : s.x;
+      const ny = inv ? 1 - s.y : s.y;
+      s.sx = cx + (nx - 0.5) * this.arena.w * scale;
+      s.sy = cy + (ny - 0.5) * this.arena.h * scale;
     }
     for (const d of this.decoyStars) {
       d.sx = this.arena.x + d.nx * this.arena.w;
       d.sy = this.arena.y + d.ny * this.arena.h;
+    }
+  }
+
+  _updateSolarPositions(dt) {
+    if (!this.solarPlanets.length) return;
+    const cx = this.arena.x + this.arena.w * 0.5;
+    const cy = this.arena.y + this.arena.h * 0.5;
+    const rxBase = this.arena.w * 0.48;
+    const ryBase = this.arena.h * 0.46;
+
+    for (const p of this.solarPlanets) {
+      p.angle += p.angularVel * dt;
+      p.sx = cx + Math.cos(p.angle) * rxBase * p.ringFrac;
+      p.sy = cy + Math.sin(p.angle) * ryBase * p.ringFrac;
     }
   }
 
@@ -383,7 +640,7 @@ export class AstroweaverGame {
   }
 
   togglePause() {
-    if (this.phase === 'playing' || this.phase === 'quiz') {
+    if (this.phase === 'playing' || this.phase === 'quiz' || this.phase === 'planet_quiz') {
       this._pausedFrom = this.phase;
       this.phase = 'paused';
       this.input.setEnabled(false);
@@ -396,9 +653,7 @@ export class AstroweaverGame {
   }
 
   resume() {
-    if (this.phase === 'paused') {
-      this.togglePause();
-    }
+    if (this.phase === 'paused') this.togglePause();
   }
 
   continueToNextWave() {
@@ -407,7 +662,25 @@ export class AstroweaverGame {
       return;
     }
 
-    // Trigger Action Quiz Gate every 2 constellations (in Campaign after index 1 & 3, in Endless every 2 waves)
+    if (this.mode === 'solar_system') {
+      this.phase = 'complete';
+      this.input.setEnabled(false);
+      this.callbacks.onStageComplete?.(this._buildSummary(true));
+      return;
+    }
+
+    if (this.mode === 'deep_sky') {
+      this.queueIndex += 1;
+      if (this.queueIndex >= this.queue.length) {
+        this.phase = 'complete';
+        this.input.setEnabled(false);
+        this.callbacks.onStageComplete?.(this._buildSummary(true));
+        return;
+      }
+      this._loadDeepSkyStage(this.queue[this.queueIndex]);
+      return;
+    }
+
     const shouldQuiz =
       (this.mode === 'campaign' && (this.queueIndex === 1 || this.queueIndex === 3)) ||
       (this.mode === 'endless' && this.waveCount % 2 === 0);
@@ -437,18 +710,20 @@ export class AstroweaverGame {
         this.queueIndex = 0;
       }
       this._loadStage(this.queue[this.queueIndex]);
+    } else if (this.mode === 'solar_system') {
+      this.phase = 'complete';
+      this.input.setEnabled(false);
+      this.callbacks.onStageComplete?.(this._buildSummary(true));
     }
   }
 
   _startQuizGateRound() {
-    // Pick a constellation recently cleared in this run (or from current season) for active recall!
     const pool = this.clearedInRun.filter((id) => CONSTELLATION_MAP[id]?.category === 'constellation');
     const targetId = pool.length
       ? pool[Math.floor(Math.random() * pool.length)]
       : this.constellation.id;
     const target = CONSTELLATION_MAP[targetId];
 
-    // Pick 2 plausible distractors
     const distractors = STANDARD_CONSTELLATIONS
       .filter((c) => c.id !== target.id)
       .sort((a, b) => {
@@ -468,6 +743,7 @@ export class AstroweaverGame {
     this.decoyStars = [];
     this.constellation = target;
     this.seasonId = target.season;
+    this.isSkyInverted = shouldInvertSky(target, this.country);
     this._buildSkyStars(target, false, 0.56);
     this.edges.forEach((e) => {
       e.completed = true;
@@ -495,11 +771,33 @@ export class AstroweaverGame {
     this.player.invuln = 1.0;
 
     this.callbacks.onStarBanner?.({
-      title: '星空鑑定ボーナス！',
-      detail: '中央の星座と同じ名前のゲートへ飛び込もう！（14秒）',
+      title: t('toastQuizStartTitle'),
+      detail: t('toastQuizStartDesc'),
       accent: '#E8C476',
     });
 
+    audio.playPulse();
+    this._emitHud(true);
+  }
+
+  _startPlanetQuizBonus() {
+    const target = this.solarPlanets[Math.floor(Math.random() * this.solarPlanets.length)];
+    this.phase = 'planet_quiz';
+    this.enemies = [];
+    this.solarFlare = null;
+    this.planetQuiz = {
+      target,
+      timeLeft: 14,
+      chosen: null,
+      correct: false,
+    };
+    this.player.invuln = 1.0;
+
+    this.callbacks.onStarBanner?.({
+      title: t('toastQuizStartTitle'),
+      detail: pickLoc(target.quizClue),
+      accent: '#E8C476',
+    });
     audio.playPulse();
     this._emitHud(true);
   }
@@ -525,7 +823,7 @@ export class AstroweaverGame {
   }
 
   triggerDash() {
-    if (this.phase !== 'playing' && this.phase !== 'quiz') return;
+    if (this.phase !== 'playing' && this.phase !== 'quiz' && this.phase !== 'planet_quiz') return;
     if (this.player.dashCooldown > 0) return;
 
     const mv = this.input.getMoveVector();
@@ -533,7 +831,6 @@ export class AstroweaverGame {
     let dy = mv.y;
 
     if (!mv.active) {
-      // Smart assist: dash toward nearest unlinked valid star if stationary
       const smartDir = this._getSmartAssistDirection();
       dx = smartDir.x;
       dy = smartDir.y;
@@ -567,7 +864,7 @@ export class AstroweaverGame {
   }
 
   triggerPulse() {
-    if (this.phase !== 'playing' && this.phase !== 'quiz') return;
+    if (this.phase !== 'playing' && this.phase !== 'quiz' && this.phase !== 'planet_quiz') return;
     if (this.player.pulseCooldown > 0) return;
 
     this.player.pulseCooldown = this.player.pulseMaxCooldown;
@@ -583,7 +880,6 @@ export class AstroweaverGame {
       maxLife: 0.55,
     };
 
-    // Push back enemies & clear void clouds
     for (const e of this.enemies) {
       const dx = e.x - this.player.x;
       const dy = e.y - this.player.y;
@@ -612,11 +908,14 @@ export class AstroweaverGame {
       lineWidth: 3,
       duration: 0.55,
     });
-    this.particles.floatingText(this.player.x, this.player.y - 28, '天体パルス・星図照光', '#F6E2B3', 0.95);
+    this.particles.floatingText(this.player.x, this.player.y - 28, t('toastPulse'), '#F6E2B3', 0.95);
   }
 
   _getSmartAssistDirection() {
-    // If anchored, point toward an uncompleted neighbor
+    if (this.mode === 'solar_system' && this.phase === 'playing') {
+      const target = this.solarPlanets[this.solarNextIdx];
+      if (target) return { x: target.sx - this.player.x, y: target.sy - this.player.y };
+    }
     if (this.anchorIndex !== null) {
       const neighborEdge = this.edges.find(
         (e) => !e.completed && (e.a === this.anchorIndex || e.b === this.anchorIndex)
@@ -645,10 +944,7 @@ export class AstroweaverGame {
 
   _update(dt) {
     this.time += dt;
-
-    if (this.shakeTime > 0) {
-      this.shakeTime = Math.max(0, this.shakeTime - dt);
-    }
+    if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - dt);
 
     if (this.hitStop > 0) {
       this.hitStop -= dt;
@@ -670,7 +966,10 @@ export class AstroweaverGame {
     this.backdrop.update(dt, this.player.vx, this.player.vy);
     this.particles.update(dt);
 
-    // Animate newly locked edges
+    if (this.mode === 'solar_system') {
+      this._updateSolarPositions(dt);
+    }
+
     for (const e of this.edges) {
       if (e.completed && e.animT < 1) {
         e.animT = Math.min(1, e.animT + dt * 5.2);
@@ -686,24 +985,32 @@ export class AstroweaverGame {
 
     if (this.phase === 'celebrate') {
       this.celebrateTimer -= dt;
-      // Gentle player drift slowdown
       this.player.vx *= Math.pow(0.06, dt);
       this.player.vy *= Math.pow(0.06, dt);
       this.player.x += this.player.vx * dt;
       this.player.y += this.player.vy * dt;
       if (this.celebrateTimer <= 0) {
-        // Show the Constellation Lore Card overlay via callback
-        this.phase = 'paused';
-        this.input.setEnabled(false);
-        this.callbacks.onConstellationCleared?.({
-          constellation: this.constellation,
-          score: this.score,
-          combo: this.maxCombo,
-          isLastStage: this.mode === 'practice' || (this.mode === 'campaign' && this.queueIndex === this.queue.length - 1),
-          mode: this.mode,
-          stageNum: this.queueIndex + 1,
-          totalStages: this.queue.length,
-        });
+        if (this.mode === 'solar_system') {
+          this._startPlanetQuizBonus();
+        } else if (this.mode === 'deep_sky') {
+          this.phase = 'paused';
+          this.input.setEnabled(false);
+          this.callbacks.onDeepSkyCleared?.({
+            deepSky: this.deepSkyTarget,
+            score: this.score,
+            isLastStage: this.queueIndex >= this.queue.length - 1,
+          });
+        } else {
+          this.phase = 'paused';
+          this.input.setEnabled(false);
+          this.callbacks.onConstellationCleared?.({
+            constellation: this.constellation,
+            score: this.score,
+            combo: this.maxCombo,
+            isLastStage: this.mode === 'practice' || (this.mode === 'campaign' && this.queueIndex === this.queue.length - 1),
+            mode: this.mode,
+          });
+        }
       }
       return;
     }
@@ -716,9 +1023,8 @@ export class AstroweaverGame {
       return;
     }
 
-    if (this.phase !== 'playing' && this.phase !== 'quiz') return;
+    if (this.phase !== 'playing' && this.phase !== 'quiz' && this.phase !== 'planet_quiz') return;
 
-    // Cooldowns & timers
     if (this.player.invuln > 0) this.player.invuln = Math.max(0, this.player.invuln - dt);
     if (this.player.dashCooldown > 0) this.player.dashCooldown = Math.max(0, this.player.dashCooldown - dt);
     if (this.player.pulseCooldown > 0) this.player.pulseCooldown = Math.max(0, this.player.pulseCooldown - dt);
@@ -735,19 +1041,194 @@ export class AstroweaverGame {
     if (this.phase === 'playing') {
       this.timeLeft = Math.max(0, this.timeLeft - dt);
       if (this.timeLeft <= 0) {
-        this._triggerGameOver('時間切れ — 夜明けが訪れました');
+        this._triggerGameOver(t('gameoverTime'));
         return;
       }
-      this._updateStarInteractions(dt);
-      this._updateHazards(dt);
+      if (this.mode === 'solar_system') {
+        this._updateSolarGameplay(dt);
+      } else {
+        this._updateStarInteractions(dt);
+        this._updateHazards(dt);
+      }
     } else if (this.phase === 'quiz') {
       this._updateQuizRound(dt);
+    } else if (this.phase === 'planet_quiz') {
+      this._updatePlanetQuizRound(dt);
     }
 
     this._hudAccum += dt;
     if (this._hudAccum >= 0.08) {
       this._hudAccum = 0;
       this._emitHud(false);
+    }
+  }
+
+  _updateSolarGameplay(dt) {
+    const p = this.player;
+    const cx = this.arena.x + this.arena.w * 0.5;
+    const cy = this.arena.y + this.arena.h * 0.5;
+
+    // Target planet scanning
+    const target = this.solarPlanets[this.solarNextIdx];
+    if (target) {
+      const dist = Math.hypot(p.x - target.sx, p.y - target.sy);
+      const hitR = target.visualRadius + (p.dashTimer > 0 ? 34 : 26);
+      if (dist <= hitR) {
+        target.scanned = true;
+        this.combo += 1;
+        this.comboTimer = 6.5;
+        if (this.combo > this.maxCombo) this.maxCombo = this.combo;
+
+        const pts = 220 * Math.min(this.combo, 8);
+        this.score += pts;
+        this.clearedInRun.push(`planet:${target.id}`);
+
+        if (this.solarNextIdx > 0) {
+          const prev = this.solarPlanets[this.solarNextIdx - 1];
+          this.solarLinks.push({ fromIdx: this.solarNextIdx - 1, toIdx: this.solarNextIdx });
+          this.particles.beamSparks(prev.sx, prev.sy, target.sx, target.sy, target.accent, 22);
+          this._checkStarlightCut({ sx: prev.sx, sy: prev.sy }, { sx: target.sx, sy: target.sy });
+        }
+
+        audio.playBeamLock(this.combo);
+        haptic(20);
+        this.hitStop = 0.032;
+        this.shakeTime = 0.14;
+        this.shakeMag = 4.5;
+        this.particles.burst(target.sx, target.sy, { count: 20, color: target.accent, speedMax: 190 });
+        this.particles.ring(target.sx, target.sy, { maxRadius: 72, color: target.accent, duration: 0.5 });
+        this.particles.floatingText(target.sx, target.sy - target.visualRadius - 12, `+${pts} ${getPlanetName(target)}`, target.accent, 1.08);
+
+        this.callbacks.onPlanetScanned?.(target.id);
+        this.callbacks.onStarBanner?.({
+          title: `✦ ${getPlanetName(target)} — ${pickLoc(target.type)}`,
+          detail: `${target.distSun} ・ ${pickLoc(target.summary)}`,
+          accent: target.accent,
+        });
+
+        this.solarNextIdx += 1;
+        if (this.solarNextIdx >= this.solarPlanets.length) {
+          this._completeSolarStage();
+          return;
+        }
+        this._emitHud(true);
+      }
+    }
+
+    // Periodic Solar Flare shockwave radiating from the Sun (dodge with Dash or move outside!)
+    this.solarFlareTimer -= dt;
+    if (!this.solarFlare && this.solarFlareTimer <= 0) {
+      this.solarFlareTimer = this.difficulty === 'learning' ? 11.0 : 7.5;
+      this.solarFlare = {
+        r: 22,
+        maxR: Math.max(this.arena.w, this.arena.h) * 0.56,
+        speed: 118,
+      };
+      audio.playPulse();
+    }
+    if (this.solarFlare) {
+      this.solarFlare.r += this.solarFlare.speed * dt;
+      const distToSun = Math.hypot(p.x - cx, p.y - cy);
+      if (Math.abs(distToSun - this.solarFlare.r) < 11) {
+        if (p.dashTimer > 0) {
+          this.score += 40;
+        } else if (p.invuln <= 0) {
+          this._damagePlayer({ x: p.x, y: p.y });
+        }
+      }
+      if (this.solarFlare.r >= this.solarFlare.maxR) {
+        this.solarFlare = null;
+      }
+    }
+
+    // Gentle asteroids
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0 && this.enemies.length < 5) {
+      this.spawnTimer = this.difficulty === 'learning' ? 2.4 : 1.55;
+      this._spawnMeteor(0.88);
+    }
+    this._stepEnemiesAndCollisions(dt);
+  }
+
+  _completeSolarStage() {
+    this.phase = 'celebrate';
+    this.celebrateTimer = 1.5;
+    this.enemies = [];
+    this.solarFlare = null;
+
+    const timeBonus = Math.round(this.timeLeft * 20);
+    this.score += 600 + timeBonus;
+    audio.playConstellationComplete();
+    haptic(45);
+
+    const cx = this.arena.x + this.arena.w * 0.5;
+    const cy = this.arena.y + this.arena.h * 0.5;
+    this.particles.ring(cx, cy, {
+      maxRadius: Math.max(this.arena.w, this.arena.h) * 0.65,
+      color: '#E8C476',
+      lineWidth: 3.2,
+      duration: 0.9,
+    });
+    this._emitHud(true);
+  }
+
+  _updatePlanetQuizRound(dt) {
+    const pq = this.planetQuiz;
+    if (!pq) return;
+    pq.timeLeft = Math.max(0, pq.timeLeft - dt);
+
+    // Gentle meteors
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0 && this.enemies.length < 3) {
+      this.spawnTimer = 2.2;
+      this._spawnMeteor(0.72);
+    }
+    this._stepEnemiesAndCollisions(dt);
+
+    // Check if player flies into any planet
+    for (const pl of this.solarPlanets) {
+      const d = Math.hypot(this.player.x - pl.sx, this.player.y - pl.sy);
+      if (d <= pl.visualRadius + this.player.r + 12) {
+        const ok = pl.id === pq.target.id;
+        pq.chosen = pl;
+        pq.correct = ok;
+        this.phase = 'quiz_reveal';
+        this.quizRevealTimer = 2.4;
+        this.enemies = [];
+        if (ok) {
+          this.score += 1000;
+          audio.playConstellationComplete();
+          haptic(38);
+          this.particles.burst(pl.sx, pl.sy, { count: 28, color: pl.accent, speedMax: 240 });
+          this.particles.floatingText(pl.sx, pl.sy - 28, t('toastQuizOk'), '#FFE08C', 1.2);
+          this.callbacks.onStarBanner?.({
+            title: t('toastQuizCorrectTitle', { name: getPlanetName(pq.target) }),
+            detail: pickLoc(pq.target.summary),
+            accent: '#7EE0B5',
+          });
+        } else {
+          audio.playWrong();
+          haptic(25);
+          this.callbacks.onStarBanner?.({
+            title: t('toastQuizWrongTitle', { name: getPlanetName(pq.target) }),
+            detail: pickLoc(pq.target.summary),
+            accent: '#FFAE6B',
+          });
+        }
+        this._emitHud(true);
+        return;
+      }
+    }
+
+    if (pq.timeLeft <= 0) {
+      this.phase = 'quiz_reveal';
+      this.quizRevealTimer = 2.1;
+      audio.playWrong();
+      this.callbacks.onStarBanner?.({
+        title: t('toastQuizWrongTitle', { name: getPlanetName(pq.target) }),
+        detail: pickLoc(pq.target.summary),
+        accent: '#FFAE6B',
+      });
     }
   }
 
@@ -788,14 +1269,9 @@ export class AstroweaverGame {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
 
-    // Keep within soft screen margins
-    const marginX = 20;
-    const marginTop = 76;
-    const marginBottom = 28;
-    p.x = clamp(p.x, marginX, this.width - marginX);
-    p.y = clamp(p.y, marginTop, this.height - marginBottom);
+    p.x = clamp(p.x, 20, this.width - 20);
+    p.y = clamp(p.y, 76, this.height - 28);
 
-    // Record glowing starlight ribbon trail
     p.trail.unshift({ x: p.x, y: p.y, dash: p.dashTimer > 0 });
     if (p.trail.length > 22) p.trail.pop();
   }
@@ -808,7 +1284,6 @@ export class AstroweaverGame {
     const p = this.player;
     const captureRadius = p.dashTimer > 0 ? 38 : 31;
 
-    // Check real constellation stars
     for (const st of this.stars) {
       const d = Math.hypot(p.x - st.sx, p.y - st.sy);
       if (d <= captureRadius + st.radius * 0.5) {
@@ -817,7 +1292,6 @@ export class AstroweaverGame {
       }
     }
 
-    // Check decoy stars in Master Mode
     for (const dec of this.decoyStars) {
       if (dec.cooldown > 0) {
         dec.cooldown -= dt;
@@ -830,7 +1304,7 @@ export class AstroweaverGame {
         audio.playWrong();
         haptic(28);
         this.particles.ring(dec.sx, dec.sy, { maxRadius: 48, color: '#E84855', duration: 0.35 });
-        this.particles.floatingText(dec.sx, dec.sy - 18, '別の星だ！', '#FF8E8E', 0.95);
+        this.particles.floatingText(dec.sx, dec.sy - 18, t('toastWrongStar'), '#FF8E8E', 0.95);
       }
     }
   }
@@ -838,20 +1312,18 @@ export class AstroweaverGame {
   _handleTouchStar(st) {
     const idx = st.index;
 
-    // Show educational star fact banner on first touch of notable stars
     if (!st.visitedFact) {
       st.visitedFact = true;
       if (st.notable || st.mag <= 2.2) {
         const spec = SPECTRAL_COLORS[st.spectral] || SPECTRAL_COLORS.A;
         this.callbacks.onStarBanner?.({
-          title: `★ ${st.nameJa}（${st.bayer}星・${st.mag.toFixed(1)}等）`,
-          detail: `${st.fact} — ${spec.label}`,
+          title: `★ ${getStarName(st)}（${st.bayer} ・ mag ${st.mag.toFixed(1)}）`,
+          detail: `${getStarFact(st)} — ${getSpectralLabel(st.spectral)}`,
           accent: spec.glow,
         });
       }
     }
 
-    // Case 1: No current anchor — anchor here if it has uncompleted edges
     if (this.anchorIndex === null) {
       if (!this._hasUncompletedEdges(idx)) return;
       this.anchorIndex = idx;
@@ -866,10 +1338,8 @@ export class AstroweaverGame {
       return;
     }
 
-    // Same star — ignore
     if (this.anchorIndex === idx) return;
 
-    // Case 2: Check if (anchorIndex, idx) forms an uncompleted constellation edge
     const edge = this.edges.find(
       (e) =>
         !e.completed &&
@@ -889,7 +1359,6 @@ export class AstroweaverGame {
       const pts = 150 * Math.min(this.combo, 8);
       this.score += pts;
 
-      // Audio, hitstop, shake, sparks
       audio.playBeamLock(this.combo);
       haptic(18);
       this.hitStop = 0.032;
@@ -909,29 +1378,21 @@ export class AstroweaverGame {
       this.particles.floatingText(
         midX,
         midY - 10,
-        this.combo > 1 ? `+${pts}  ×${this.combo} 連鎖` : `+${pts}`,
+        this.combo > 1 ? `+${pts}  ${t('hudCombo', { n: this.combo })}` : `+${pts}`,
         '#F6E2B3',
         this.combo > 2 ? 1.1 : 0.98
       );
 
-      // STARLIGHT CUT: Slice any enemy crossing the newly completed beam!
       this._checkStarlightCut(fromStar, st);
 
-      // Check if constellation is 100% complete!
       if (this.edges.every((e) => e.completed)) {
         this._completeConstellation();
         return;
       }
 
-      // Smooth chain weaving: stay anchored at st if it has more unlinked edges
-      if (this._hasUncompletedEdges(idx)) {
-        this.anchorIndex = idx;
-      } else {
-        this.anchorIndex = null;
-      }
+      this.anchorIndex = this._hasUncompletedEdges(idx) ? idx : null;
       this._emitHud(true);
     } else if (this._hasUncompletedEdges(idx)) {
-      // Smoothly switch anchor to another unfinished star without punishing exploration
       this.anchorIndex = idx;
       st.ignited = true;
       audio.playStarAnchor(Math.max(0, this.combo - 1));
@@ -951,7 +1412,7 @@ export class AstroweaverGame {
         this.score += 250;
         this.particles.burst(e.x, e.y, { count: 22, color: '#FFE08C', speedMax: 240, size: 3 });
         this.particles.ring(e.x, e.y, { maxRadius: 72, color: '#FFE08C', duration: 0.42 });
-        this.particles.floatingText(e.x, e.y - 16, '+250 星線斬り！', '#FFE08C', 1.12);
+        this.particles.floatingText(e.x, e.y - 16, t('toastCut'), '#FFE08C', 1.12);
         this.enemies.splice(i, 1);
       }
     }
@@ -968,7 +1429,6 @@ export class AstroweaverGame {
     this.celebrateTimer = 1.65;
     this.anchorIndex = null;
 
-    // Vaporize all enemies into stardust bonus!
     for (const e of this.enemies) {
       this.score += 80;
       this.particles.burst(e.x, e.y, { count: 14, color: '#F6E2B3', speedMax: 160 });
@@ -976,22 +1436,23 @@ export class AstroweaverGame {
     this.enemies = [];
     this.voidClouds = [];
 
-    // Time bonus & shield recovery
     const timeBonus = Math.round(this.timeLeft * 20);
     this.score += 500 + timeBonus;
     if (this.player.hp < this.player.maxHp) {
       this.player.hp += 1;
-      this.particles.floatingText(this.player.x, this.player.y - 30, 'シールド回復 +1', '#7EE0B5', 1.05);
+      this.particles.floatingText(this.player.x, this.player.y - 30, t('toastShieldUp'), '#7EE0B5', 1.05);
     }
 
-    if (!this.clearedInRun.includes(this.constellation.id)) {
-      this.clearedInRun.push(this.constellation.id);
+    const clearedKey = this.mode === 'deep_sky' ? `deepsky:${this.deepSkyTarget.id}` : this.constellation.id;
+    if (!this.clearedInRun.includes(clearedKey)) {
+      this.clearedInRun.push(clearedKey);
     }
 
-    // Starburst on every star
     for (const st of this.stars) {
       st.ignited = true;
-      const glow = SPECTRAL_COLORS[st.spectral]?.glow || '#F6E2B3';
+      const glow = this.mode === 'deep_sky'
+        ? this.deepSkyTarget.accent
+        : (SPECTRAL_COLORS[st.spectral]?.glow || '#F6E2B3');
       this.particles.burst(st.sx, st.sy, { count: 16, color: glow, speedMax: 190, life: 0.9 });
       this.particles.ring(st.sx, st.sy, { maxRadius: 84, color: glow, duration: 0.75 });
     }
@@ -1000,7 +1461,7 @@ export class AstroweaverGame {
     const cy = this.arena.y + this.arena.h * 0.5;
     this.particles.ring(cx, cy, {
       maxRadius: Math.max(this.arena.w, this.arena.h) * 0.72,
-      color: '#E8C476',
+      color: this.mode === 'deep_sky' ? this.deepSkyTarget.accent : '#E8C476',
       lineWidth: 3.5,
       duration: 1.05,
     });
@@ -1010,9 +1471,13 @@ export class AstroweaverGame {
     audio.playConstellationComplete();
     haptic(45);
 
+    const titleName = this.mode === 'deep_sky'
+      ? getDeepSkyName(this.deepSkyTarget)
+      : getConstellationName(this.constellation);
+
     this.callbacks.onStarBanner?.({
-      title: `✦ ${this.constellation.nameJa} 覚醒！`,
-      detail: `タイムボーナス +${timeBonus} ・ 星図を完全に復元しました`,
+      title: `✦ ${titleName}`,
+      detail: `+${500 + timeBonus} pt`,
       accent: '#E8C476',
     });
 
@@ -1022,10 +1487,9 @@ export class AstroweaverGame {
   _updateHazards(dt) {
     const diffScale = this.difficulty === 'learning' ? 0.62 : this.difficulty === 'normal' ? 1.0 : 1.28;
     const waveScale = 1 + Math.min(0.85, (this.waveCount - 1) * 0.14);
-    const finaleBoost = this.constellation?.category === 'finale' ? 1.25 : 1.0;
+    const finaleBoost = this.constellation?.category === 'finale' || this.mode === 'deep_sky' ? 1.18 : 1.0;
     const intensity = diffScale * waveScale * finaleBoost;
 
-    // Spawn Dark Meteors
     this.spawnTimer -= dt;
     const maxMeteors = Math.round(4 + intensity * 3.5);
     if (this.spawnTimer <= 0 && this.enemies.length < maxMeteors) {
@@ -1033,7 +1497,6 @@ export class AstroweaverGame {
       this._spawnMeteor(intensity);
     }
 
-    // Spawn Eclipse Chasers (starting from difficulty normal/master or wave 2+)
     if (this.difficulty !== 'learning' || this.waveCount >= 3) {
       this.chaserTimer -= dt;
       const chaserCount = this.enemies.filter((e) => e.kind === 'chaser').length;
@@ -1044,8 +1507,7 @@ export class AstroweaverGame {
       }
     }
 
-    // Spawn Void Clouds in higher difficulty or finales
-    if (this.difficulty === 'master' || this.constellation?.category === 'finale') {
+    if (this.difficulty === 'master' || this.constellation?.category === 'finale' || this.mode === 'deep_sky') {
       this.cloudTimer -= dt;
       if (this.cloudTimer <= 0 && this.voidClouds.length < 2) {
         this.cloudTimer = 10.5;
@@ -1053,7 +1515,7 @@ export class AstroweaverGame {
           x: this.arena.x + (0.2 + Math.random() * 0.6) * this.arena.w,
           y: this.arena.y + (0.2 + Math.random() * 0.6) * this.arena.h,
           r: 12,
-          targetR: 62 + Math.random() * 22,
+          targetR: 60 + Math.random() * 20,
           life: 10,
           vx: (Math.random() - 0.5) * 24,
           vy: (Math.random() - 0.5) * 24,
@@ -1063,7 +1525,6 @@ export class AstroweaverGame {
 
     this._stepEnemiesAndCollisions(dt);
 
-    // Update void clouds
     for (let i = this.voidClouds.length - 1; i >= 0; i--) {
       const vc = this.voidClouds[i];
       vc.x += vc.vx * dt;
@@ -1071,11 +1532,10 @@ export class AstroweaverGame {
       vc.r += (vc.targetR - vc.r) * Math.min(1, dt * 2.2);
       vc.life -= dt;
 
-      // Dashing through a Void Cloud disperses it!
       if (this.player.dashTimer > 0 && Math.hypot(this.player.x - vc.x, this.player.y - vc.y) < vc.r + 16) {
         this.score += 120;
         this.particles.burst(vc.x, vc.y, { count: 16, color: '#BCE0FF', speedMax: 160 });
-        this.particles.floatingText(vc.x, vc.y, '+120 霧散！', '#BCE0FF', 0.95);
+        this.particles.floatingText(vc.x, vc.y, t('toastDisperse'), '#BCE0FF', 0.95);
         audio.playStarlightCut();
         this.voidClouds.splice(i, 1);
         continue;
@@ -1103,18 +1563,16 @@ export class AstroweaverGame {
       y = Math.random() * this.height;
     }
 
-    // Aim across arena with slight randomness (never sniping unfairly at close range)
     const targetX = this.arena.x + (0.12 + Math.random() * 0.76) * this.arena.w;
     const targetY = this.arena.y + (0.12 + Math.random() * 0.76) * this.arena.h;
     const ang = Math.atan2(targetY - y, targetX - x);
     const spd = (92 + Math.random() * 68) * Math.min(1.55, intensity);
 
     const sides = 5 + Math.floor(Math.random() * 3);
-    const verts = Array.from({ length: sides }, (_, i) => {
-      const a = (Math.PI * 2 * i) / sides;
-      const rad = 0.72 + Math.random() * 0.36;
-      return { a, rad };
-    });
+    const verts = Array.from({ length: sides }, (_, i) => ({
+      a: (Math.PI * 2 * i) / sides,
+      rad: 0.72 + Math.random() * 0.36,
+    }));
 
     this.enemies.push({
       kind: 'meteor',
@@ -1143,7 +1601,7 @@ export class AstroweaverGame {
       vy: 0,
       r: 13,
       rot: 0,
-      maxSpd: (98 + 26 * Math.min(1.5, intensity)),
+      maxSpd: 98 + 26 * Math.min(1.5, intensity),
       stunTimer: 0,
       grazed: false,
       life: 16,
@@ -1180,7 +1638,6 @@ export class AstroweaverGame {
       e.x += e.vx * dt;
       e.y += e.vy * dt;
 
-      // Cull off-screen meteors
       const margin = 80;
       if (
         e.kind === 'meteor' &&
@@ -1190,16 +1647,13 @@ export class AstroweaverGame {
         continue;
       }
 
-      // Collision with player comet
       const dist = Math.hypot(p.x - e.x, p.y - e.y);
-      const hitDist = p.r + e.r - 4;
-      if (dist < hitDist) {
+      if (dist < p.r + e.r - 4) {
         if (p.dashTimer > 0) {
-          // Invincible dash graze bonus!
           if (!e.grazed) {
             e.grazed = true;
             this.score += 60;
-            this.particles.floatingText(p.x, p.y - 22, '+60 閃光回避', '#BCE0FF', 0.9);
+            this.particles.floatingText(p.x, p.y - 22, t('toastGraze'), '#BCE0FF', 0.9);
           }
         } else if (p.invuln <= 0) {
           this._damagePlayer(e);
@@ -1225,9 +1679,8 @@ export class AstroweaverGame {
 
     this.particles.burst(enemy.x, enemy.y, { count: 22, color: '#E84855', speedMax: 230, size: 3 });
     this.particles.ring(p.x, p.y, { maxRadius: 110, color: '#E84855', lineWidth: 3, duration: 0.45 });
-    this.particles.floatingText(p.x, p.y - 24, 'シールド破損!', '#FF8A8A', 1.05);
+    this.particles.floatingText(p.x, p.y - 24, t('toastShieldBreak'), '#FF8A8A', 1.05);
 
-    // Push nearby threats back so player never gets double-hit unfairly
     for (const e of this.enemies) {
       const dx = e.x - p.x;
       const dy = e.y - p.y;
@@ -1240,7 +1693,7 @@ export class AstroweaverGame {
 
     this._emitHud(true);
     if (p.hp <= 0) {
-      this._triggerGameOver('星霊のシールドが砕け散りました');
+      this._triggerGameOver(t('gameoverShield'));
     }
   }
 
@@ -1249,8 +1702,6 @@ export class AstroweaverGame {
     if (!q) return;
 
     q.timeLeft = Math.max(0, q.timeLeft - dt);
-
-    // Gentle meteors during quiz gate action
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && this.enemies.length < 3) {
       this.spawnTimer = 2.0;
@@ -1258,7 +1709,6 @@ export class AstroweaverGame {
     }
     this._stepEnemiesAndCollisions(dt);
 
-    // Check if player enters one of the 3 gates
     for (const gate of q.gates) {
       gate.phase += dt * 2.4;
       const dist = Math.hypot(this.player.x - gate.x, this.player.y - gate.y);
@@ -1282,6 +1732,9 @@ export class AstroweaverGame {
     this.quizRevealTimer = 2.3;
     this.enemies = [];
 
+    const targetName = getConstellationName(q.target);
+    const hint = getConstellationQuizHint(q.target);
+
     if (isCorrect) {
       this.score += 1000;
       if (this.player.hp < this.player.maxHp) this.player.hp += 1;
@@ -1289,18 +1742,18 @@ export class AstroweaverGame {
       haptic(35);
       this.particles.burst(this.player.x, this.player.y, { count: 28, color: '#E8C476', speedMax: 240 });
       this.particles.ring(this.player.x, this.player.y, { maxRadius: 150, color: '#E8C476', duration: 0.7 });
-      this.particles.floatingText(this.player.x, this.player.y - 24, '+1000 星空鑑定 正解！', '#FFE08C', 1.2);
+      this.particles.floatingText(this.player.x, this.player.y - 24, t('toastQuizOk'), '#FFE08C', 1.2);
       this.callbacks.onStarBanner?.({
-        title: `✦ 正解！ ${q.target.nameJa}（${q.target.nameEn}）`,
-        detail: `${q.target.quizHint} — シールド回復＆+1000pt！`,
+        title: t('toastQuizCorrectTitle', { name: targetName }),
+        detail: `${hint} — +1000 pt`,
         accent: '#7EE0B5',
       });
     } else {
       audio.playWrong();
       haptic(25);
       this.callbacks.onStarBanner?.({
-        title: `正解は「${q.target.nameJa}」`,
-        detail: `見分け方: ${q.target.quizHint}`,
+        title: t('toastQuizWrongTitle', { name: targetName }),
+        detail: hint,
         accent: '#FFAE6B',
       });
     }
@@ -1345,21 +1798,48 @@ export class AstroweaverGame {
   _emitHud(force) {
     if (!this.callbacks.onHudUpdate) return;
     const completedEdges = this.edges.filter((e) => e.completed).length;
+
+    let name = '';
+    let sub = '';
+    let progressText = '';
+    let timeVal = this.timeLeft;
+
+    if (this.phase === 'quiz') {
+      name = t('hudQuizTitle');
+      sub = t('hudQuizSub');
+      progressText = t('hudQuizAction');
+      timeVal = this.quiz?.timeLeft ?? 0;
+    } else if (this.phase === 'planet_quiz') {
+      name = t('hudQuizTitle');
+      sub = 'PLANET QUIZ';
+      progressText = t('hudQuizAction');
+      timeVal = this.planetQuiz?.timeLeft ?? 0;
+    } else if (this.mode === 'solar_system') {
+      const nextP = this.solarPlanets[this.solarNextIdx];
+      name = nextP ? getPlanetName(nextP) : t('cosmosPlanetCardTitle');
+      sub = 'SOLAR SYSTEM';
+      progressText = t('hudPlanets', { done: this.solarNextIdx, total: this.solarPlanets.length });
+    } else if (this.mode === 'deep_sky' && this.deepSkyTarget) {
+      name = getDeepSkyName(this.deepSkyTarget);
+      sub = `${this.deepSkyTarget.messier} · ${this.deepSkyTarget.distance}`;
+      progressText = t('hudNodes', { done: completedEdges, total: this.edges.length });
+    } else if (this.constellation) {
+      name = getConstellationName(this.constellation);
+      sub = this.isSkyInverted ? `${this.constellation.nameEn} · SOUTH` : this.constellation.nameEn;
+      progressText = t('hudEdges', { done: completedEdges, total: this.edges.length });
+    }
+
     this.callbacks.onHudUpdate({
       mode: this.mode,
       phase: this.phase,
-      constellationName: this.phase === 'quiz' ? '？？？ 星空鑑定' : (this.constellation?.nameJa || ''),
-      constellationEn: this.phase === 'quiz' ? 'QUIZ GATE' : (this.constellation?.nameEn || ''),
+      constellationName: name,
+      constellationEn: sub,
+      progressText,
       score: this.score,
       combo: this.combo,
       hp: this.player.hp,
       maxHp: this.player.maxHp,
-      timeLeft: this.phase === 'quiz' ? (this.quiz?.timeLeft ?? 0) : this.timeLeft,
-      edgesDone: completedEdges,
-      edgesTotal: this.edges.length,
-      stageIndex: this.queueIndex + 1,
-      stageTotal: this.queue.length,
-      waveCount: this.waveCount,
+      timeLeft: timeVal,
       dashRatio: 1 - this.player.dashCooldown / this.player.dashMaxCooldown,
       pulseRatio: 1 - this.player.pulseCooldown / this.player.pulseMaxCooldown,
       force,
@@ -1372,7 +1852,6 @@ export class AstroweaverGame {
     const ctx = this.ctx;
     ctx.save();
 
-    // Screen shake transform
     if (this.shakeTime > 0) {
       const mag = this.shakeMag * (this.shakeTime / 0.25);
       ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
@@ -1381,32 +1860,28 @@ export class AstroweaverGame {
     const season = getSeasonById(this.seasonId);
     this.backdrop.draw(ctx, season.skyTint);
 
-    // Draw constellation edges & guide lines
-    this._drawConstellationEdges(ctx);
+    if (this.mode === 'solar_system') {
+      this._drawSolarSystemArena(ctx);
+    } else {
+      if (this.mode === 'deep_sky' && this.deepSkyTarget) {
+        this._drawDeepSkyBackdrop(ctx);
+      }
+      this._drawConstellationEdges(ctx);
+      this._drawVoidClouds(ctx);
+      this._drawDecoyStars(ctx);
+      this._drawConstellationStars(ctx);
+    }
 
-    // Draw Void Clouds (behind stars slightly dimmed)
-    this._drawVoidClouds(ctx);
-
-    // Draw Decoy Stars (Master Mode)
-    this._drawDecoyStars(ctx);
-
-    // Draw Real Constellation Stars
-    this._drawConstellationStars(ctx);
-
-    // Draw Quiz Gates if in Quiz phase
     if (this.phase === 'quiz' || this.phase === 'quiz_reveal') {
       this._drawQuizGates(ctx);
     }
 
-    // Draw Active Star Tether Beam from anchored star to player
-    if (this.phase === 'playing' && this.anchorIndex !== null) {
+    if (this.phase === 'playing' && this.mode !== 'solar_system' && this.anchorIndex !== null) {
       this._drawActiveTether(ctx);
     }
 
-    // Draw Enemies
     this._drawEnemies(ctx);
 
-    // Draw Astra Pulse expanding ring fill
     if (this.pulseWave) {
       const a = Math.max(0, this.pulseWave.life / this.pulseWave.maxLife);
       ctx.save();
@@ -1423,29 +1898,150 @@ export class AstroweaverGame {
       ctx.restore();
     }
 
-    // Draw Player Comet (except on attract title screen)
     if (this.phase !== 'attract') {
       this._drawPlayer(ctx);
     }
 
-    // Draw Particles & floating popups
     this.particles.draw(ctx);
 
-    // Draw subtle floating virtual joystick indicator on touch/drag
-    if (this.phase === 'playing' || this.phase === 'quiz') {
+    if (this.phase === 'playing' || this.phase === 'quiz' || this.phase === 'planet_quiz') {
       this._drawJoystick(ctx);
     }
 
     ctx.restore();
   }
 
+  _drawSolarSystemArena(ctx) {
+    const cx = this.arena.x + this.arena.w * 0.5;
+    const cy = this.arena.y + this.arena.h * 0.5;
+    const rxBase = this.arena.w * 0.48;
+    const ryBase = this.arena.h * 0.46;
+
+    // Elliptical orbital tracks
+    for (let i = 0; i < this.solarPlanets.length; i++) {
+      const pl = this.solarPlanets[i];
+      const isTarget = this.phase === 'playing' && i === this.solarNextIdx;
+      ctx.save();
+      ctx.strokeStyle = isTarget
+        ? 'rgba(246, 226, 179, 0.52)'
+        : pl.scanned
+          ? 'rgba(232, 196, 118, 0.22)'
+          : 'rgba(162, 182, 212, 0.14)';
+      ctx.lineWidth = isTarget ? 1.8 : 1;
+      if (isTarget) ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rxBase * pl.ringFrac, ryBase * pl.ringFrac, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Glowing links between scanned consecutive planets
+    for (const link of this.solarLinks) {
+      const a = this.solarPlanets[link.fromIdx];
+      const b = this.solarPlanets[link.toIdx];
+      if (!a || !b) continue;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(232, 196, 118, 0.30)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(a.sx, a.sy);
+      ctx.lineTo(b.sx, b.sy);
+      ctx.stroke();
+      ctx.strokeStyle = '#F7E7C4';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(a.sx, a.sy);
+      ctx.lineTo(b.sx, b.sy);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Active tether from last scanned planet to player comet
+    if (this.phase === 'playing' && this.solarNextIdx > 0 && this.solarNextIdx < this.solarPlanets.length) {
+      const prev = this.solarPlanets[this.solarNextIdx - 1];
+      ctx.save();
+      ctx.strokeStyle = 'rgba(246, 226, 179, 0.65)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([7, 6]);
+      ctx.lineDashOffset = -this.time * 40;
+      ctx.beginPath();
+      ctx.moveTo(prev.sx, prev.sy);
+      ctx.lineTo(this.player.x, this.player.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Expanding Solar Flare wave
+    if (this.solarFlare) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(242, 126, 78, 0.72)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, this.solarFlare.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 214, 132, 0.34)';
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.arc(cx, cy, this.solarFlare.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Central Sun
+    drawSun(ctx, cx, cy, Math.min(24, this.arena.w * 0.068), this.time);
+
+    // Draw all orbiting planets
+    for (let i = 0; i < this.solarPlanets.length; i++) {
+      const pl = this.solarPlanets[i];
+      const isTarget = this.phase === 'playing' && i === this.solarNextIdx;
+      const isQuizRevealCorrect =
+        this.phase === 'quiz_reveal' && this.planetQuiz && this.planetQuiz.target.id === pl.id;
+
+      const scaleFactor = this.arena.w < 340 ? 0.8 : 1.0;
+      const pr = pl.visualRadius * scaleFactor;
+
+      if (isTarget || isQuizRevealCorrect) {
+        const ringR = pr + 10 + Math.sin(this.time * 6) * 3.5;
+        ctx.save();
+        ctx.strokeStyle = isQuizRevealCorrect ? '#7EE0B5' : '#F6E2B3';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(pl.sx, pl.sy, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      drawPlanet(ctx, pl.id, pl.sx, pl.sy, pr, this.time);
+
+      // Planet label (shown in playing and quiz so user can fly to the right named planet!)
+      ctx.save();
+      ctx.font = isTarget
+        ? '700 11.5px "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif'
+        : '600 10.5px "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      const label = `${pl.order}. ${getPlanetName(pl)}`;
+      const ly = pl.sy + pr + 7;
+      ctx.fillStyle = 'rgba(4, 9, 18, 0.82)';
+      ctx.fillText(label, pl.sx + 1, ly + 1);
+      ctx.fillStyle = isTarget ? '#F6E2B3' : pl.scanned ? '#BCE0FF' : '#E2ECFA';
+      ctx.fillText(label, pl.sx, ly);
+      ctx.restore();
+    }
+  }
+
+  _drawDeepSkyBackdrop(ctx) {
+    const cx = this.arena.x + this.arena.w * 0.5;
+    const cy = this.arena.y + this.arena.h * 0.5;
+    const done = this.edges.filter((e) => e.completed).length;
+    const ratio = this.edges.length ? done / this.edges.length : 1;
+    const reveal = this.phase === 'celebrate' ? 1.0 : 0.34 + 0.66 * ratio;
+    const size = Math.min(this.arena.w, this.arena.h) * 0.38;
+    drawDeepSkyObject(ctx, this.deepSkyTarget.renderKind, cx, cy, size, this.time, reveal);
+  }
+
   _drawConstellationEdges(ctx) {
     if (!this.edges.length) return;
-
-    const showFullGuides =
-      this.phase === 'attract' ||
-      this.difficulty === 'learning' ||
-      this.guideRevealTimer > 0;
 
     for (const e of this.edges) {
       const a = this.stars[e.a];
@@ -1457,7 +2053,6 @@ export class AstroweaverGame {
         const ty = a.sy + (b.sy - a.sy) * e.animT;
 
         ctx.save();
-        // Soft golden outer glow
         ctx.strokeStyle = this.phase === 'celebrate'
           ? 'rgba(246, 226, 179, 0.55)'
           : 'rgba(232, 196, 118, 0.30)';
@@ -1468,7 +2063,6 @@ export class AstroweaverGame {
         ctx.lineTo(tx, ty);
         ctx.stroke();
 
-        // Crisp luminous starlight core
         ctx.strokeStyle = '#F7E7C4';
         ctx.lineWidth = 2.2;
         ctx.beginPath();
@@ -1477,25 +2071,17 @@ export class AstroweaverGame {
         ctx.stroke();
         ctx.restore();
       } else {
-        // Check if this edge is directly connected to the current anchor star
         const fromAnchor = this.anchorIndex !== null && (e.a === this.anchorIndex || e.b === this.anchorIndex);
 
         let alpha = 0;
-        if (this.difficulty === 'learning') {
-          alpha = fromAnchor ? 0.55 : 0.24;
+        if (this.mode === 'deep_sky' || this.difficulty === 'learning') {
+          alpha = fromAnchor ? 0.58 : 0.25;
         } else if (this.difficulty === 'normal') {
-          if (this.guideRevealTimer > 0) {
-            alpha = Math.min(0.42, this.guideRevealTimer * 0.22);
-          } else if (fromAnchor) {
-            alpha = 0.28;
-          } else {
-            alpha = 0.11;
-          }
+          if (this.guideRevealTimer > 0) alpha = Math.min(0.42, this.guideRevealTimer * 0.22);
+          else if (fromAnchor) alpha = 0.28;
+          else alpha = 0.11;
         } else if (this.difficulty === 'master') {
-          // Master mode: NO guides unless Astra Pulse is active!
-          if (this.guideRevealTimer > 0) {
-            alpha = Math.min(0.32, this.guideRevealTimer * 0.16);
-          }
+          if (this.guideRevealTimer > 0) alpha = Math.min(0.32, this.guideRevealTimer * 0.16);
         }
 
         if (alpha > 0.01) {
@@ -1514,8 +2100,6 @@ export class AstroweaverGame {
         }
       }
     }
-
-    void showFullGuides;
   }
 
   _drawDecoyStars(ctx) {
@@ -1557,8 +2141,7 @@ export class AstroweaverGame {
       const pulse = 0.88 + 0.12 * Math.sin(this.time * 3.1 + st.pulsePhase);
       const r = st.radius * pulse;
 
-      // Target guide halo for valid next stars (Learning & Normal modes or when Pulse active)
-      if (isValidNext && (this.difficulty !== 'master' || this.guideRevealTimer > 0)) {
+      if (isValidNext && (this.difficulty !== 'master' || this.guideRevealTimer > 0 || this.mode === 'deep_sky')) {
         const ringR = r + 11 + Math.sin(this.time * 6) * 3.5;
         ctx.save();
         ctx.strokeStyle = 'rgba(243, 221, 163, 0.72)';
@@ -1568,7 +2151,6 @@ export class AstroweaverGame {
         ctx.stroke();
         ctx.restore();
       } else if (needsLink && this.difficulty !== 'master' && this.anchorIndex === null) {
-        // Gentle inviting astrolabe ring on unlinked stars when not anchored
         ctx.save();
         ctx.strokeStyle = 'rgba(232, 196, 118, 0.34)';
         ctx.lineWidth = 1.2;
@@ -1588,7 +2170,6 @@ export class AstroweaverGame {
         ctx.restore();
       }
 
-      // Luminous spectral halo
       const haloR = r * (st.mag <= 1.2 ? 4.4 : 3.4);
       const grad = ctx.createRadialGradient(st.sx, st.sy, 0, st.sx, st.sy, haloR);
       grad.addColorStop(0, spec.core);
@@ -1599,7 +2180,6 @@ export class AstroweaverGame {
       ctx.arc(st.sx, st.sy, haloR, 0, Math.PI * 2);
       ctx.fill();
 
-      // 4-point optical diffraction spikes for 1st/2nd magnitude bright stars
       if (st.mag <= 2.2 || st.ignited) {
         const spikeLen = st.mag <= 1.1 ? r * 3.1 : r * 2.1;
         ctx.save();
@@ -1615,14 +2195,12 @@ export class AstroweaverGame {
         ctx.restore();
       }
 
-      // Crisp incandescent star core
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
       ctx.arc(st.sx, st.sy, r * 0.52, 0, Math.PI * 2);
       ctx.fill();
 
-      // Educational Star Labels (hidden during Mystery Quiz so user identifies shape!)
-      if (this.phase !== 'quiz' && this.phase !== 'attract') {
+      if (this.mode !== 'deep_sky' && this.phase !== 'quiz' && this.phase !== 'attract') {
         const nearPlayer = Math.hypot(this.player.x - st.sx, this.player.y - st.sy) < 92;
         const showLabel =
           this.phase === 'celebrate' ||
@@ -1641,10 +2219,11 @@ export class AstroweaverGame {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';
           const labelY = st.sy + r + 8;
+          const sLabel = getStarName(st);
           ctx.fillStyle = 'rgba(4, 9, 18, 0.78)';
-          ctx.fillText(st.nameJa, st.sx + 1, labelY + 1);
+          ctx.fillText(sLabel, st.sx + 1, labelY + 1);
           ctx.fillStyle = st.notable ? '#F6E2B3' : 'rgba(218, 232, 248, 0.85)';
-          ctx.fillText(st.nameJa, st.sx, labelY);
+          ctx.fillText(sLabel, st.sx, labelY);
           ctx.restore();
         }
       }
@@ -1709,7 +2288,6 @@ export class AstroweaverGame {
       ctx.rotate(e.rot);
 
       if (e.kind === 'meteor') {
-        // Volcanic obsidian meteor with ember rim
         const glow = ctx.createRadialGradient(0, 0, e.r * 0.3, 0, 0, e.r * 1.9);
         glow.addColorStop(0, 'rgba(232, 72, 85, 0.45)');
         glow.addColorStop(1, 'rgba(232, 72, 85, 0)');
@@ -1732,13 +2310,11 @@ export class AstroweaverGame {
         ctx.lineWidth = 1.8;
         ctx.stroke();
 
-        // Inner ember crack
         ctx.fillStyle = '#FF9166';
         ctx.beginPath();
         ctx.arc(0, 0, e.r * 0.24, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        // Eclipse Chaser — razor obsidian wisp dart
         const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, e.r * 2.1);
         glow.addColorStop(0, 'rgba(242, 95, 92, 0.55)');
         glow.addColorStop(1, 'rgba(242, 95, 92, 0)');
@@ -1788,7 +2364,6 @@ export class AstroweaverGame {
       }
 
       ctx.save();
-      // Portal glow
       const grad = ctx.createRadialGradient(gate.x, gate.y, r * 0.2, gate.x, gate.y, r * 1.45);
       grad.addColorStop(0, isCorrectReveal ? 'rgba(126,224,181,0.32)' : 'rgba(232,196,118,0.24)');
       grad.addColorStop(1, 'rgba(0,0,0,0)');
@@ -1797,7 +2372,6 @@ export class AstroweaverGame {
       ctx.arc(gate.x, gate.y, r * 1.45, 0, Math.PI * 2);
       ctx.fill();
 
-      // Rotating astrolabe portal ring
       ctx.fillStyle = fillBg;
       ctx.beginPath();
       ctx.arc(gate.x, gate.y, r, 0, Math.PI * 2);
@@ -1820,15 +2394,14 @@ export class AstroweaverGame {
       ctx.stroke();
       ctx.restore();
 
-      // Label inside gate
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#F7F9FC';
-      ctx.font = '700 12px "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif';
-      const label = gate.option.nameJa.replace('（北斗七星）', '');
+      ctx.font = '700 11.5px "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif';
+      const label = getConstellationName(gate.option).replace(/（.*?）|\(.*?\)/g, '').trim();
       ctx.fillText(label, gate.x, gate.y - 5);
       ctx.fillStyle = 'rgba(232, 196, 118, 0.85)';
-      ctx.font = '500 9.5px system-ui, sans-serif';
+      ctx.font = '500 9px system-ui, sans-serif';
       ctx.fillText(gate.option.nameEn, gate.x, gate.y + 11);
 
       ctx.restore();
@@ -1837,21 +2410,18 @@ export class AstroweaverGame {
 
   _drawPlayer(ctx) {
     const p = this.player;
-
-    // Blink softly during post-damage invulnerability (not during dash)
     const blinkOff = p.invuln > 0 && p.dashTimer <= 0 && Math.floor(this.time * 18) % 2 === 0;
 
-    // Luminous comet ribbon trail
     if (p.trail.length > 1) {
       for (let i = 1; i < p.trail.length; i++) {
         const prev = p.trail[i - 1];
         const curr = p.trail[i];
-        const t = 1 - i / p.trail.length;
+        const tVal = 1 - i / p.trail.length;
         ctx.save();
         ctx.strokeStyle = curr.dash
-          ? `rgba(143, 211, 255, ${t * 0.78})`
-          : `rgba(243, 221, 163, ${t * 0.58})`;
-        ctx.lineWidth = (curr.dash ? 9 : 6) * t;
+          ? `rgba(143, 211, 255, ${tVal * 0.78})`
+          : `rgba(243, 221, 163, ${tVal * 0.58})`;
+        ctx.lineWidth = (curr.dash ? 9 : 6) * tVal;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(prev.x, prev.y);
@@ -1866,7 +2436,6 @@ export class AstroweaverGame {
     ctx.save();
     ctx.translate(p.x, p.y);
 
-    // Outer comet aura
     const auraR = p.dashTimer > 0 ? 34 : 25;
     const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, auraR);
     aura.addColorStop(0, p.dashTimer > 0 ? 'rgba(188, 224, 255, 0.9)' : 'rgba(246, 226, 179, 0.85)');
@@ -1877,7 +2446,6 @@ export class AstroweaverGame {
     ctx.arc(0, 0, auraR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Sleek starlight comet arrow / compass needle
     ctx.rotate(p.angle);
     ctx.beginPath();
     ctx.moveTo(15, 0);

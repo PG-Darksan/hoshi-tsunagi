@@ -122,7 +122,8 @@ button {
 }
 
 .title-topbar {
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .sub-topbar {
@@ -1374,5 +1375,414 @@ button {
   .action-pad-dash {
     width: 68px;
     height: 68px;
+  }
+}
+
+/* ======================== LANGUAGE & OBSERVATORY PICKER ======================== */
+
+.pill-region {
+  border-color: var(--border-strong);
+  background: rgba(16, 33, 62, 0.84);
+}
+
+.modal-region {
+  max-width: 520px;
+}
+
+.region-section {
+  margin-top: 14px;
+}
+
+.region-section h3 {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+}
+
+.lang-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.region-chip {
+  padding: 10px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(162, 182, 212, 0.18);
+  transition: all 0.15s ease;
+}
+
+.region-chip.is-active {
+  background: var(--gold);
+  color: #0b1424;
+  border-color: var(--gold);
+}
+
+.country-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.country-card-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(162, 182, 212, 0.16);
+  transition: all 0.15s ease;
+}
+
+.country-card-btn.is-active {
+  background: rgba(232, 196, 118, 0.16);
+  border-color: var(--gold);
+}
+
+.country-flag {
+  font-size: 1.15rem;
+  flex-shrink: 0;
+}
+
+.country-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--star-ivory);
+  line-height: 1.3;
+}
+
+.country-live-note {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(6, 14, 28, 0.78);
+  border: 1px solid var(--border-hairline);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+/* ======================== OBSERVATORY STRIP & VISIBILITY ======================== */
+
+.observatory-strip {
+  margin-top: 14px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(16, 33, 60, 0.92) 0%, rgba(9, 19, 36, 0.94) 100%);
+  border: 1px solid var(--border-strong);
+}
+
+.observatory-label {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--gold);
+}
+
+.observatory-name {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.98rem;
+  color: var(--star-ivory);
+}
+
+.observatory-note {
+  margin: 5px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.season-local-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.meta-tag {
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(162, 182, 212, 0.16);
+}
+
+.meta-tag-south {
+  color: var(--emerald);
+  border-color: rgba(126, 224, 181, 0.34);
+  background: rgba(126, 224, 181, 0.08);
+}
+
+.chip-vis {
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.vis-prime .chip-vis,
+.nebula-vis.vis-prime {
+  color: var(--emerald);
+}
+
+.vis-low .chip-vis,
+.nebula-vis.vis-low {
+  color: var(--gold);
+}
+
+.vis-hidden .chip-vis,
+.nebula-vis.vis-hidden {
+  color: var(--text-muted);
+}
+
+.season-card.is-virtual-sky {
+  opacity: 0.9;
+}
+
+/* ======================== SOLAR SYSTEM & DEEP SKY HUB ======================== */
+
+.cosmos-hero-card {
+  margin-top: 16px;
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(165deg, rgba(16, 32, 58, 0.92) 0%, rgba(9, 19, 36, 0.94) 100%);
+  border: 1px solid var(--border-hairline);
+}
+
+.planet-ribbon {
+  margin: 12px 0 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.planet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(162, 182, 212, 0.14);
+}
+
+.planet-pill.is-done {
+  color: var(--gold-bright);
+  border-color: rgba(232, 196, 118, 0.42);
+  background: rgba(232, 196, 118, 0.1);
+}
+
+.planet-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.cosmos-course-btns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.nebula-grid {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 10px;
+}
+
+.nebula-mission-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  text-align: left;
+  background: rgba(8, 18, 34, 0.78);
+  border: 1px solid rgba(162, 182, 212, 0.16);
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.nebula-mission-card:hover {
+  border-color: var(--border-strong);
+  background: rgba(16, 33, 60, 0.9);
+}
+
+.nebula-mission-card.is-done {
+  border-color: rgba(232, 196, 118, 0.44);
+}
+
+.nebula-card-head {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.nebula-name {
+  font-size: 0.86rem;
+  color: var(--star-ivory);
+  line-height: 1.3;
+}
+
+.nebula-cat {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.nebula-dist {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+/* ======================== 3-TAB CELESTIAL CODEX ======================== */
+
+.codex-primary-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.codex-main-tab {
+  padding: 10px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: rgba(10, 22, 42, 0.82);
+  border: 1px solid var(--border-hairline);
+  transition: all 0.15s ease;
+}
+
+.codex-main-tab.is-active {
+  background: var(--gold);
+  color: #0b1424;
+  border-color: var(--gold);
+}
+
+.codex-vis-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(6, 14, 28, 0.75);
+  border: 1px solid rgba(162, 182, 212, 0.16);
+  font-size: 0.78rem;
+}
+
+.codex-vis-banner span {
+  color: var(--text-secondary);
+}
+
+.codex-vis-banner.vis-prime strong {
+  color: var(--emerald);
+}
+
+.codex-vis-banner.vis-low strong {
+  color: var(--gold-bright);
+}
+
+.codex-vis-banner.vis-hidden strong {
+  color: var(--text-muted);
+}
+
+.cosmic-metrics-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.metric-box {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.metric-box span {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.metric-box strong {
+  font-size: 0.84rem;
+  color: var(--star-ivory);
+}
+
+@media (max-width: 560px) {
+  .country-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .observatory-strip {
+    flex-direction: column;
+  }
+
+  .title-stats {
+    gap: 12px;
+    padding: 10px 14px;
+  }
+}
+
+/* ======================== HUD & TOPBAR OVERFLOW POLISH ======================== */
+
+.pill-btn,
+.back-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.topbar-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-left {
+  min-width: 0;
+  flex: 1;
+}
+
+.hud-const-name,
+.hud-const-en {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.modal-title {
+  font-size: clamp(1.22rem, 4.4vw, 1.48rem);
+}
+
+@media (max-width: 480px) {
+  .topbar-spacer {
+    display: none;
   }
 }

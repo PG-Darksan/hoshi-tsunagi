@@ -1,109 +1,152 @@
 /**
- * Seasonal Chapter & Stage Selection UI (四季の星旅)
- * Allows choosing Difficulty (入門 / 探求 / 達人) and launching any Season Chapter or Stage.
+ * Global Sky Voyage Stage Selection UI (世界の星空・星座旅).
+ * Adapts to the selected Country / Latitude:
+ * - Highlights Southern Sky first for Southern Hemisphere countries
+ * - Displays real visibility badges (Prime / Low / Below Horizon) per constellation
+ * - Displays local hemisphere season & Southern Sky inversion notice
  */
 
 import { CONSTELLATION_MAP, SEASONS } from '../data/constellations.js';
+import { getConstellationName } from '../data/constellationI18n.js';
+import { getVisibilityForCountry, getLocalSeasonKey, shouldInvertSky } from '../i18n/countries.js';
+import { t, pickLoc } from '../i18n/locales.js';
 import { audio } from '../engine/audio.js';
 
-const DIFFICULTIES = [
-  {
-    id: 'learning',
-    label: '入門',
-    desc: '星座ガイド線と星名を常時表示。じっくり星座の形を覚えよう',
-  },
-  {
-    id: 'normal',
-    label: '探求',
-    desc: '標準アクション。星食の敵を星線斬りで撃破し、星空鑑定に挑戦',
-  },
-  {
-    id: 'master',
-    label: '達人',
-    desc: 'ガイド線なし＆惑わしの偽星が出現！真の星空記憶に挑む上級モード',
-  },
-];
-
 export class StageSelectUI {
-  constructor(rootEl, { getProgress, getDifficulty, setDifficulty, onStartChapter }) {
+  constructor(rootEl, { getProgress, getDifficulty, setDifficulty, getCountry, onOpenRegionPicker, onStartChapter }) {
     this.root = rootEl;
     this.getProgress = getProgress;
     this.getDifficulty = getDifficulty;
     this.setDifficulty = setDifficulty;
+    this.getCountry = getCountry;
+    this.onOpenRegionPicker = onOpenRegionPicker;
     this.onStartChapter = onStartChapter;
   }
 
   render() {
     const progress = this.getProgress();
     const diff = this.getDifficulty();
-    const activeDiff = DIFFICULTIES.find((d) => d.id === diff) || DIFFICULTIES[1];
+    const country = this.getCountry();
+
+    const difficulties = [
+      { id: 'learning', label: t('diffLearning'), desc: t('diffLearningDesc') },
+      { id: 'normal', label: t('diffNormal'), desc: t('diffNormalDesc') },
+      { id: 'master', label: t('diffMaster'), desc: t('diffMasterDesc') },
+    ];
+    const activeDiff = difficulties.find((d) => d.id === diff) || difficulties[1];
+
+    // Order seasons dynamically for hemisphere!
+    const orderedSeasons =
+      country.hemisphere === 'south'
+        ? [SEASONS[4], SEASONS[2], SEASONS[3], SEASONS[0], SEASONS[1]]
+        : country.hemisphere === 'equator'
+          ? [SEASONS[0], SEASONS[4], SEASONS[1], SEASONS[2], SEASONS[3]]
+          : [...SEASONS];
 
     this.root.innerHTML = `
       <div class="stage-shell">
         <div class="stage-header">
           <div>
-            <p class="eyebrow">SEASONAL VOYAGE ・ 四季の星旅</p>
-            <h2 class="section-title">旅立つ季節の星域を選択</h2>
+            <p class="eyebrow">${t('stageEyebrow')}</p>
+            <h2 class="section-title">${t('stageTitle')}</h2>
           </div>
         </div>
 
+        <div class="observatory-strip">
+          <div class="observatory-info">
+            <span class="observatory-label">${t('stageLocalSkyBadge')}</span>
+            <strong class="observatory-name">${country.flag} ${pickLoc(country.names)}</strong>
+            <p class="observatory-note">${pickLoc(country.skyNote)}</p>
+          </div>
+          <button id="stage-change-country" class="pill-btn" type="button">${t('regionBtnLabel')} / ${t('langBtnLabel')}</button>
+        </div>
+
         <div class="difficulty-bar">
-          <div class="difficulty-tabs" role="radiogroup" aria-label="難易度選択">
-            ${DIFFICULTIES.map(
-              (d) => `
-                <button class="diff-btn ${d.id === diff ? 'is-active' : ''}" data-diff="${d.id}" role="radio" aria-checked="${d.id === diff}">
-                  ${d.label}
-                </button>
-              `
-            ).join('')}
+          <div class="difficulty-tabs" role="radiogroup">
+            ${difficulties
+              .map(
+                (d) => `
+                  <button class="diff-btn ${d.id === diff ? 'is-active' : ''}" data-diff="${d.id}" role="radio" aria-checked="${d.id === diff}">
+                    ${d.label}
+                  </button>
+                `
+              )
+              .join('')}
           </div>
           <p class="difficulty-desc">${activeDiff.desc}</p>
         </div>
 
         <div class="season-grid">
-          ${SEASONS.map((s) => {
-            const stageIds = [...s.constellationIds, s.finaleId];
-            const clearedCount = stageIds.filter((id) => (progress.constellations[id]?.clears || 0) > 0).length;
-            const bestRank = progress.seasonRanks[s.id] || '';
-            return `
-              <article class="season-card">
-                <div class="season-card-top">
-                  <div>
-                    <span class="season-en" style="color:${s.accent}">${s.nameEn}</span>
-                    <h3 class="season-name">${s.nameJa}</h3>
+          ${orderedSeasons
+            .map((s) => {
+              const stageIds = [...s.constellationIds, s.finaleId];
+              const clearedCount = stageIds.filter((id) => (progress.constellations[id]?.clears || 0) > 0).length;
+              const bestRank = progress.seasonRanks[s.id] || '';
+              const localSeasonKey = getLocalSeasonKey(s.id, country);
+              const localSeasonLabel = t(`localSeasonNames.${localSeasonKey}`);
+
+              // Average visibility of chapter in this country
+              const visibleCount = stageIds.filter(
+                (id) => getVisibilityForCountry(CONSTELLATION_MAP[id].dec, country).status !== 'hidden'
+              ).length;
+              const isFlipped = shouldInvertSky(CONSTELLATION_MAP[s.constellationIds[0]], country);
+
+              return `
+                <article class="season-card ${visibleCount === 0 ? 'is-virtual-sky' : ''}">
+                  <div class="season-card-top">
+                    <div>
+                      <span class="season-en" style="color:${s.accent}">${s.nameEn}</span>
+                      <h3 class="season-name">${t(`seasons.${s.id}.name`)}</h3>
+                    </div>
+                    <div class="season-meta-right">
+                      ${bestRank ? `<span class="rank-badge">RANK ${bestRank}</span>` : ''}
+                      <span class="season-progress">${clearedCount}/${stageIds.length}</span>
+                    </div>
                   </div>
-                  <div class="season-meta-right">
-                    ${bestRank ? `<span class="rank-badge rank-${bestRank.toLowerCase()}">RANK ${bestRank}</span>` : ''}
-                    <span class="season-progress">${clearedCount}/${stageIds.length}</span>
+                  <p class="season-sub">${t(`seasons.${s.id}.sub`)}</p>
+
+                  <div class="season-local-meta">
+                    <span class="meta-tag">${t('localSeasonTag', { season: localSeasonLabel })}</span>
+                    ${isFlipped ? `<span class="meta-tag meta-tag-south">${t('southFlipNotice')}</span>` : ''}
                   </div>
-                </div>
-                <p class="season-sub">${s.subtitle}</p>
-                <div class="season-stages-row">
-                  ${stageIds
-                    .map((cid, idx) => {
-                      const c = CONSTELLATION_MAP[cid];
-                      const done = (progress.constellations[cid]?.clears || 0) > 0;
-                      const shortName = c.nameJa.replace('（北斗七星）', '').replace('とダイヤモンド', '').replace('と大三角', '').replace('と天の川', '').replace('と王家の星列', '');
-                      return `
-                        <button class="stage-chip ${done ? 'is-done' : ''} ${c.category === 'finale' ? 'is-finale' : ''}" data-season="${s.id}" data-index="${idx}">
-                          <span class="chip-num">${c.category === 'finale' ? '✦' : idx + 1}</span>
-                          <span>${shortName}</span>
-                        </button>
-                      `;
-                    })
-                    .join('')}
-                </div>
-                <div class="season-card-foot">
-                  <button class="btn-primary btn-chapter-start" data-season="${s.id}" data-index="0">
-                    ${s.nameJa}を出発する
-                  </button>
-                </div>
-              </article>
-            `;
-          }).join('')}
+
+                  <div class="season-stages-row">
+                    ${stageIds
+                      .map((cid, idx) => {
+                        const c = CONSTELLATION_MAP[cid];
+                        const done = (progress.constellations[cid]?.clears || 0) > 0;
+                        const vis = getVisibilityForCountry(c.dec, country);
+                        const visIcon = vis.status === 'prime' ? '◎' : vis.status === 'low' ? '△' : '×';
+                        const shortName = getConstellationName(c)
+                          .replace(/（.*?）|\(.*?\)/g, '')
+                          .trim();
+                        return `
+                          <button class="stage-chip ${done ? 'is-done' : ''} ${c.category === 'finale' ? 'is-finale' : ''} vis-${vis.status}" data-season="${s.id}" data-index="${idx}" title="${t(vis.status === 'prime' ? 'visPrime' : vis.status === 'low' ? 'visLow' : 'visHidden')}">
+                            <span class="chip-vis">${visIcon}</span>
+                            <span>${shortName}</span>
+                          </button>
+                        `;
+                      })
+                      .join('')}
+                  </div>
+                  <div class="season-card-foot">
+                    <button class="btn-primary btn-chapter-start" data-season="${s.id}" data-index="0">
+                      ${t('chapterStart')}
+                    </button>
+                  </div>
+                </article>
+              `;
+            })
+            .join('')}
         </div>
       </div>
     `;
+
+    this.root.querySelector('#stage-change-country')?.addEventListener('click', () => {
+      audio.init();
+      audio.playUiTap();
+      this.onOpenRegionPicker?.();
+    });
 
     this.root.querySelectorAll('.diff-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -118,9 +161,7 @@ export class StageSelectUI {
       btn.addEventListener('click', () => {
         audio.init();
         audio.playUiTap();
-        const seasonId = btn.dataset.season;
-        const startIdx = parseInt(btn.dataset.index || '0', 10);
-        this.onStartChapter(seasonId, this.getDifficulty(), startIdx);
+        this.onStartChapter(btn.dataset.season, this.getDifficulty(), parseInt(btn.dataset.index || '0', 10));
       });
     });
   }
